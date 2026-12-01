@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <thread>
 #include <vector>
 
 ///////////////////////////////
@@ -34,6 +35,10 @@ RobotController::RobotController()
     :Node("robot_controller")
 {
     initialize();
+
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+
+    set_arm_pose( 0.16, 0, 0.13, 180);
 }
 
 auto RobotController::set_servo_pos(const peripheral_msgs::msg::BusServo::_id_type& id, 
@@ -49,16 +54,16 @@ auto RobotController::set_servo_pos(const peripheral_msgs::msg::BusServo::_id_ty
 }
 
 
-auto RobotController::set_servo_pos(std::vector<peripheral_msgs::msg::BusServo> servos_pos) -> void
+auto RobotController::set_servo_pos(std::vector<peripheral_msgs::msg::BusServo> servos) -> void
 {
     // Print log
-    for (const auto& servo : servos_pos) 
+    for (const auto& servo : servos) 
         RCLCPP_INFO(rclcpp::get_logger(""), "Servo Id: %d, Angle: %d°, Duration: %.2fs", servo.id, servo.angle, servo.duration);
 
     // Generate servo message
     auto request = std::make_shared<peripheral_msgs::srv::BusServoRequest::Request>();
     request->cmd = static_cast<uint8_t>(BusServoCMD::SET_ROTAION_ANGLE_AND_DURATION);
-    request->servos = servos_pos;
+    request->servos = servos;
 
     // Send request
     this->cli_servo->async_send_request(request);
@@ -132,12 +137,12 @@ auto RobotController::set_led(peripheral_msgs::msg::LED::_id_type led_id,
     set_led({ led });
 }
 
-auto RobotController::test() -> void {
+auto RobotController::set_arm_pose(double x, double y, double z, double pitch)-> void {
     auto request = std::make_shared<kinematics_msgs::srv::Pose::Request>();
-    request->pose.position.x = 0.2;
-    request->pose.position.y = -0.1;
-    request->pose.position.z = 0.05;
-    request->pitch = 90;
+    request->pose.position.x = x;
+    request->pose.position.y = y;
+    request->pose.position.z = z;
+    request->pitch = pitch;
 
     auto future = this->cli_kinematics_calculator->async_send_request(request);
 
@@ -159,9 +164,7 @@ auto RobotController::test() -> void {
         return;
     }
 
-    uint8_t i = 2;
-    for (const auto& e : response->servo_angles) 
-        RCLCPP_INFO(rclcpp::get_logger(""), "Servo %d Angle: %f", i++, e);
+    set_servo_pos(response->servos);
 }
 
 auto RobotController::read_servo_pos(const std::vector<peripheral_msgs::msg::BusServo::_id_type>& ids) -> void {
@@ -208,6 +211,7 @@ auto RobotController::read_servo_pos(const std::vector<peripheral_msgs::msg::Bus
 
 
 auto RobotController::receive_control_panel_msg(const gui_msgs::msg::Command& msg) -> void {
+    RCLCPP_INFO(this->get_logger(), "Get a command.");
     set_servo_pos(msg.servo_id, msg.angle, 1);
 }
 
@@ -277,12 +281,12 @@ auto RobotController::initialize_servos() -> void {
 
     // Set servos' positions
     std::vector<peripheral_msgs::msg::BusServo> servos_positions = {
-        peripheral_msgs::msg::BusServo{}.set__id(1).set__angle(0).set__duration(1),
-        peripheral_msgs::msg::BusServo{}.set__id(2).set__angle(120).set__duration(1),
-        peripheral_msgs::msg::BusServo{}.set__id(3).set__angle(30).set__duration(1),
-        peripheral_msgs::msg::BusServo{}.set__id(4).set__angle(195).set__duration(1),
-        peripheral_msgs::msg::BusServo{}.set__id(5).set__angle(140).set__duration(1),
-        peripheral_msgs::msg::BusServo{}.set__id(6).set__angle(120).set__duration(1),
+        peripheral_msgs::msg::BusServo{}.set__id(1).set__angle(0).set__duration(2),
+        peripheral_msgs::msg::BusServo{}.set__id(2).set__angle(120).set__duration(2),
+        peripheral_msgs::msg::BusServo{}.set__id(3).set__angle(30).set__duration(2),
+        peripheral_msgs::msg::BusServo{}.set__id(4).set__angle(195).set__duration(2),
+        peripheral_msgs::msg::BusServo{}.set__id(5).set__angle(140).set__duration(2),
+        peripheral_msgs::msg::BusServo{}.set__id(6).set__angle(120).set__duration(2),
     };
 
     set_servo_pos(servos_positions);

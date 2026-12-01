@@ -17,9 +17,12 @@ auto rotation_matrix_to_rpy(Eigen::Matrix3d R) -> Eigen::Vector3d {
     const auto& r32 = R(2, 1);
     const auto& r33 = R(2, 2);
 
-    const auto& roll = rad_to_deg(std::atan2(r32, r33));
-    const auto& pitch = rad_to_deg(std::atan2(-r31, std::sqrt(std::pow(r11, 2) + std::pow(r21, 2))));
-    const auto& yaw = rad_to_deg(std::atan2(r21, r11));
+    auto roll = rad_to_deg(std::atan2(r32, r33));
+    roll = nsimplify(roll);
+    auto pitch = rad_to_deg(std::atan2(-r31, std::sqrt(std::pow(r11, 2) + std::pow(r21, 2))));
+    pitch = nsimplify(pitch);
+    auto yaw = rad_to_deg(std::atan2(r21, r11));
+    yaw = nsimplify(yaw);
 
     return Eigen::Vector3d{ roll, pitch, yaw};
 }
@@ -39,5 +42,24 @@ auto inverse_transformation_matrix(Eigen::Matrix4d T) -> Eigen::Matrix4d {
 
     return inversed_T;
 }
+
+auto adjust_angle(double angle, double left_boundary, double right_boundary) -> std::pair<bool, double> {
+    angle = to_equivalent_angle(angle);
+
+    if (!is_in_interval(angle, { left_boundary, right_boundary })) {
+        if (angle > 180 && angle < 360) 
+            angle = -(360 - angle);
+        else if (angle < -180 && angle > -360) 
+            angle = (360 + angle);
+
+        if (is_in_interval(angle, { left_boundary, right_boundary })) 
+            return { true, angle };
+        else
+            return { false, angle };
+    }
+
+    return { true, angle };
+}
+
 
 /////////////////////////////////

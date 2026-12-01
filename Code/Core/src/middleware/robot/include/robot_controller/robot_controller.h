@@ -36,7 +36,7 @@ public:
     auto set_servo_pos(const peripheral_msgs::msg::BusServo::_id_type& id, 
                        const peripheral_msgs::msg::BusServo::_angle_type& angle, 
                        const peripheral_msgs::msg::BusServo::_duration_type& duration) -> void;
-    auto set_servo_pos(std::vector<peripheral_msgs::msg::BusServo> servos_pos) -> void;
+    auto set_servo_pos(std::vector<peripheral_msgs::msg::BusServo> servos) -> void;
     
     auto set_buzzer(peripheral_msgs::msg::BuzzerRequest::_frequency_type freq, 
                     peripheral_msgs::msg::BuzzerRequest::_on_duration_type on_duration, 
@@ -52,7 +52,7 @@ public:
         
     auto set_led(const std::vector<peripheral_msgs::msg::LED>& leds) -> void;
 
-    auto test() -> void;
+    auto set_arm_pose(double x, double y, double z, double pitch) -> void;
 
 private:
     // Callback

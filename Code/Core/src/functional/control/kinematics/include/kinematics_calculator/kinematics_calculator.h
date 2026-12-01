@@ -15,6 +15,7 @@
 
 /* STD */
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 /* SymEngine */
@@ -51,7 +52,6 @@ public:
 private:
     // Calculate
     auto calculate(KinematicsType type) -> void;
-    auto rpy(const SymEngine::DenseMatrix& rotation_matrix) -> void;
 
     // Callback
     auto receive_pose(std::shared_ptr<kinematics_msgs::srv::Pose::Request> request, std::shared_ptr<kinematics_msgs::srv::Pose::Response> response) -> void;
@@ -61,6 +61,7 @@ private:
     // Convert
     auto servo_angle_to_theta(uint8_t servo_id, uint8_t angle) -> std::pair<bool, double>;
     auto theta_to_servo_angle(uint8_t theta_id, double angle) -> std::pair<bool, double>;
+    auto theta_id_to_servo_id(uint8_t theta_id) -> std::pair<bool, uint8_t>;
 
     // Generate
     auto generate_forward_kinematics_equation() -> void;

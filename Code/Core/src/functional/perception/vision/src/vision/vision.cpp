@@ -300,9 +300,9 @@ auto Vision::recognize_color(const sensor_msgs::msg::Image& msg,
         }
     }
 
-    cv::imshow("BGR", bgr_frame);
-    cv::imshow("Thresholding", thresholded_frame);
-    cv::waitKey(1);
+    // cv::imshow("BGR", bgr_frame);
+    // cv::imshow("Thresholding", thresholded_frame);
+    // cv::waitKey(1);
 }
 
 

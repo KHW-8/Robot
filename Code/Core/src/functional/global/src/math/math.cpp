@@ -110,9 +110,8 @@ auto nsimplify(const double& num) -> double {
 
     double res = num;
 
-    
     if (fractional_part < EPSILON) 
-        res = num < 0 ? -integer_part : integer_part;
+        res = num < 0 ? - integer_part : integer_part;
 
 
     if (equals(res, -0)) 
