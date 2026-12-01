@@ -46,6 +46,7 @@ auto link1 = 0.095;
 auto link2 = 0.1;
 auto link3 = 0.1;
 auto link4 = 0.055;
+auto gripper_min_length = 0.09;
 auto gripper_max_length = 0.115;
 
 ////////////////////////////////////////
@@ -202,12 +203,12 @@ auto KinematicsCalculator::calculate(KinematicsType type) -> void {
         auto T = this->forward_kinematics_equation;
 
         const auto& theta1 = servo_angle_to_theta(6, 120).second;
-        // const auto& theta2 = servo_angle_to_theta(5, 140).second;
-        // const auto& theta3 = servo_angle_to_theta(4, 195).second;
-        // const auto& theta4 = servo_angle_to_theta(3, 30).second;
-        const auto& theta2 = servo_angle_to_theta(5, 80).second;
-        const auto& theta3 = servo_angle_to_theta(4, 180).second;
-        const auto& theta4 = servo_angle_to_theta(3, 40).second;
+        const auto& theta2 = servo_angle_to_theta(5, 140).second;
+        const auto& theta3 = servo_angle_to_theta(4, 195).second;
+        const auto& theta4 = servo_angle_to_theta(3, 30).second;
+        // const auto& theta2 = servo_angle_to_theta(5, 80).second;
+        // const auto& theta3 = servo_angle_to_theta(4, 180).second;
+        // const auto& theta4 = servo_angle_to_theta(3, 40).second;
         const auto& theta5 = servo_angle_to_theta(2, 120).second;
 
         substitute(T, SymEngine::symbol("α1"), SymEngine::real_double(alpha1));
@@ -216,6 +217,7 @@ auto KinematicsCalculator::calculate(KinematicsType type) -> void {
         substitute(T, SymEngine::symbol("a3"), SymEngine::real_double(link3));
         substitute(T, SymEngine::symbol("d1"), SymEngine::real_double(link1));
         substitute(T, SymEngine::symbol("d5"), SymEngine::real_double(link4));
+        substitute(T, SymEngine::symbol("d6"), SymEngine::real_double(gripper_max_length));
         substitute(T, SymEngine::symbol("Θ1"), SymEngine::real_double(deg_to_rad(theta1)));
         substitute(T, SymEngine::symbol("Θ2"), SymEngine::real_double(deg_to_rad(theta2)));
         substitute(T, SymEngine::symbol("Θ3"), SymEngine::real_double(deg_to_rad(theta3)));
@@ -240,10 +242,8 @@ auto KinematicsCalculator::calculate(KinematicsType type) -> void {
     } break;
     case KinematicsType::INVERSE: {
         auto solutions = InverseKinematics::calculate(
-            Eigen::Vector3d{ 0.15, -0.1, 0.15}, 
-            180,
-            // Eigen::Vector3d{ 0.0792598940956399, 0, 0.201273543277801}, 
-            // 145,
+            Eigen::Vector3d{ 0.14522118427601, 0, 0.107071058184567}, 
+            145,
             this->theta_interval_map
         );
 
@@ -260,8 +260,9 @@ auto KinematicsCalculator::generate_forward_kinematics_equation() -> void {
         DHParameter(SymEngine::integer(0),          SymEngine::integer(0),          SymEngine::symbol("d1"),    SymEngine::symbol("Θ1")),
         DHParameter(SymEngine::symbol("α1"),     SymEngine::integer(0),          SymEngine::integer(0),         SymEngine::symbol("Θ2")),
         DHParameter(SymEngine::integer(0),          SymEngine::symbol("a2"),     SymEngine::integer(0),         SymEngine::symbol("Θ3")),
-        DHParameter(SymEngine::integer(0),          SymEngine::symbol("a3"),     SymEngine::integer(0),    SymEngine::symbol("Θ4")),
-        DHParameter(SymEngine::symbol("α4"),     SymEngine::integer(0),          SymEngine::symbol("d5"),         SymEngine::symbol("Θ5")),
+        DHParameter(SymEngine::integer(0),          SymEngine::symbol("a3"),     SymEngine::integer(0),         SymEngine::symbol("Θ4")),
+        DHParameter(SymEngine::symbol("α4"),     SymEngine::integer(0),          SymEngine::symbol("d5"),    SymEngine::symbol("Θ5")),
+        DHParameter(SymEngine::integer(0),          SymEngine::integer(0),          SymEngine::symbol("d6"),    SymEngine::integer(0)),
     });
 
     this->forward_kinematics_equation = ForwardKinematics::generate_equation(this->transformation_operators);

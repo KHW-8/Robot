@@ -52,7 +52,9 @@ public:
         
     auto set_led(const std::vector<peripheral_msgs::msg::LED>& leds) -> void;
 
-    auto set_arm_pose(double x, double y, double z, double pitch) -> void;
+    auto set_end_effector_pose(double x, double y, double z, double pitch) -> void;
+
+    auto test() -> void;
 
 private:
     // Callback

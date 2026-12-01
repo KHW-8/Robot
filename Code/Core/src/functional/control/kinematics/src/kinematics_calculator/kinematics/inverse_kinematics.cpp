@@ -37,6 +37,7 @@ extern double link1;
 extern double link2;
 extern double link3;
 extern double link4;
+extern double gripper_max_length;
 
 ////////////////////////////////////////
 
@@ -165,22 +166,23 @@ auto InverseKinematics::calculate_theta2_theta3_theta4(double px, double py, dou
      * Set B = a2*s2 + a3s23
      *
      * (2)
-     * px = (a2*c2 + a3c23 + d5*s234)*c1
-     *    = (A + d5*s234)*c1
+     * px = (a2*c2 + a3c23 + d5*s234 + d6*s234)*c1
+     *    = (A + d5*s234 + d6*s234)*c1
      *
-     * py = (a2*c2 + a3c23 + d5*s234)*s1
-     *    = (A + d5*s234)*s1
+     * py = (a2*c2 + a3c23 + d5*s234 + d6*s234)*s1
+     *    = (A + d5*s234 + d6*s234)*s1
      * 
-     * px*c1 + py*s1 = (A + d5*s234)*c1^2 + (A + d5*s234)*s1^2
-     *               = A + d5*s234
+     * px*c1 + py*s1 = (A + d5*s234 + d6*s234)*c1^2 + (A + d5*s234 + d6*s234)*s1^2
+     *               = A + d5*s234 + d6*s234
      * 
-     * A = px*c1 + py*s1 - d5*s234
+     * A = px*c1 + py*s1 - d5*s234 - d6*s234
+     *   = px*c1 + py*s1 - (d5 + d6)*s234
      *
      * (3)
-     * pz = -(a2*s2 + a3s23) + d1 + d5*c23
-     *    = -B + d1 + d5*c23
+     * pz = -(a2*s2 + a3s23) + d1 + d5*c234 + d6*c234
+     *    = -B + d1 + d5*c234 + d6*c234
      *
-     * B = d1 + d5*c23 - pz
+     * B = d1 + (d5 + d6)*c234 - pz
      *
      * (4)
      * A^2 + B^2 = a2^2 + a3^2 + 2a2*a3*(c2c23 + s2s23)
@@ -190,8 +192,8 @@ auto InverseKinematics::calculate_theta2_theta3_theta4(double px, double py, dou
      */
 
     // First solution
-    const auto& A = px*std::cos(deg_to_rad(theta1)) + py*std::sin(deg_to_rad(theta1)) - link4*std::sin(deg_to_rad(theta234)); 
-    const auto& B = link1 + link4*std::cos(deg_to_rad(theta234)) - pz; 
+    const auto& A = px*std::cos(deg_to_rad(theta1)) + py*std::sin(deg_to_rad(theta1)) - (link4 + gripper_max_length)*std::sin(deg_to_rad(theta234));
+    const auto& B = link1 + (link4 + gripper_max_length)*std::cos(deg_to_rad(theta234)) - pz; 
     const auto& c3 = (std::pow(A, 2) + std::pow(B, 2) - std::pow(link2, 2) - std::pow(link3, 2))/(2*link2*link3);
     const auto& s3 = std::sqrt(1 - std::pow(c3, 2));
     const auto& theta3 = rad_to_deg(std::atan2(s3, c3));
