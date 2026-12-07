@@ -8,6 +8,7 @@ endif()
 # find dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
@@ -16,8 +17,9 @@ rosidl_generate_interfaces(${PROJECT_NAME}
     "msg/LED.msg"
     "srv/BusServoRequest.srv"
     "srv/BuzzerRequest.srv"
+    "srv/CameraRequest.srv"
     "srv/LEDRequest.srv"
-    DEPENDENCIES std_msgs
+    DEPENDENCIES sensor_msgs std_msgs 
 )
 
 if(BUILD_TESTING)

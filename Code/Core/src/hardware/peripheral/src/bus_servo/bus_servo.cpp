@@ -6,6 +6,7 @@
 //// Hardware
 /// Global
 #include "peripheral.h"
+#include "peripheral_request.h"
 #include "utility.hpp"
 /// Interfaces
 #include "board_msgs/srv/packet.hpp"
@@ -107,8 +108,8 @@ auto BusServo::handle_packet(const std::vector<uint8_t>& packet) -> std::vector<
 
     std::vector<peripheral_msgs::msg::BusServo> servos;
 
-    switch (static_cast<BusServoCMD>(cmd)) {
-    case BusServoCMD::READ_ANGLE: {
+    switch (static_cast<BusServoRequestType>(cmd)) {
+    case BusServoRequestType::READ_ANGLE: {
         for (size_t i = 0; i < servo_count; i++) {
             uint8_t servo_id = 0;
             uint8_t angle = 0;
@@ -154,7 +155,7 @@ auto BusServo::read_pos(const std::vector<peripheral_msgs::msg::BusServo::_id_ty
     // Peripheral ID
     request->peripheral_id = static_cast<uint8_t>(Peripheral::BUS_SERVO);
     // Command
-    request->data.emplace_back(static_cast<uint8_t>(BusServoCMD::READ_ANGLE));
+    request->data.emplace_back(static_cast<uint8_t>(BusServoRequestType::READ_ANGLE));
     // Bus servo count
     request->data.emplace_back(servo_ids.size());
     // Bus servo information
@@ -201,7 +202,7 @@ auto BusServo::set_pos(const std::vector<peripheral_msgs::msg::BusServo>& servos
     // Peripheral ID
     request->peripheral_id = static_cast<uint8_t>(Peripheral::BUS_SERVO);
     // Command
-    request->data.emplace_back(static_cast<uint8_t>(BusServoCMD::SET_ROTAION_ANGLE_AND_DURATION));
+    request->data.emplace_back(static_cast<uint8_t>(BusServoRequestType::SET_ROTAION_ANGLE_AND_DURATION));
     // Bus servo count
     request->data.emplace_back(servos.size());
     // Bus servo information
@@ -230,16 +231,16 @@ auto BusServo::initialization_complete([[maybe_unused]]const std_srvs::srv::Trig
 auto BusServo::handle_request(const peripheral_msgs::srv::BusServoRequest::Request::SharedPtr& request, 
                               const peripheral_msgs::srv::BusServoRequest::Response::SharedPtr& response) -> void 
 {
-    switch (static_cast<BusServoCMD>(request->cmd)) {
-    case BusServoCMD::SET_ROTAION_ANGLE_AND_DURATION: {
+    switch (static_cast<BusServoRequestType>(request->type)) {
+    case BusServoRequestType::SET_ROTAION_ANGLE_AND_DURATION: {
         set_pos(request->servos);
     } break;
-    case BusServoCMD::READ_ANGLE: {
+    case BusServoRequestType::READ_ANGLE: {
         std::vector<uint8_t> servo_ids;
         for (const auto& servo : request->servos) 
             servo_ids.emplace_back(servo.id);
 
-        response->cmd = request->cmd;
+        response->type = request->type;
         response->servos = read_pos(servo_ids);
     } break;
     default: break;

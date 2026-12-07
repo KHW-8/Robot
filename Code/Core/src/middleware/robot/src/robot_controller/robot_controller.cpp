@@ -6,7 +6,7 @@
 //// Kinematics
 #include "part.h"
 //// Hardware
-#include "bus_servo.h"
+#include "peripheral_request.h"
 #include "gui_msgs/msg/command.hpp"
 #include "peripheral_msgs/msg/bus_servo.hpp"
 #include "peripheral_msgs/srv/bus_servo_request.hpp"
@@ -60,7 +60,7 @@ auto RobotController::set_servo_pos(std::vector<peripheral_msgs::msg::BusServo> 
 
     // Generate servo message
     auto request = std::make_shared<peripheral_msgs::srv::BusServoRequest::Request>();
-    request->cmd = static_cast<uint8_t>(BusServoCMD::SET_ROTAION_ANGLE_AND_DURATION);
+    request->type = static_cast<uint8_t>(BusServoRequestType::SET_ROTAION_ANGLE_AND_DURATION);
     request->servos = servos;
 
     // Send request
@@ -187,7 +187,7 @@ auto RobotController::test() -> void {
 auto RobotController::read_servo_pos(const std::vector<peripheral_msgs::msg::BusServo::_id_type>& ids) -> void {
     // Create request
     auto request = std::make_shared< peripheral_msgs::srv::BusServoRequest::Request>();
-    request->cmd = static_cast<uint8_t>(BusServoCMD::READ_ANGLE);
+    request->type = static_cast<uint8_t>(BusServoRequestType::READ_ANGLE);
 
     for (const auto& id : ids) {
         // Generate servo message

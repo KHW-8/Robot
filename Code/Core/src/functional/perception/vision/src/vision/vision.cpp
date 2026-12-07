@@ -6,7 +6,8 @@
 #include "math.h"
 #include "kinematics.h"
 #include "part.h"
-
+#include "peripheral_msgs/srv/camera_request.hpp"
+#include "peripheral_request.h"
 /* Eigen */
 #include <cstdint>
 #include <eigen3/Eigen/src/Core/Matrix.h>
@@ -115,10 +116,6 @@ auto Vision::receive_infrared_frame(const sensor_msgs::msg::Image& msg) -> void 
     // cv::waitKey(1);
 }
 
-auto Vision::receive_camera_info_rgb(const sensor_msgs::msg::CameraInfo& msg) -> void {
-    this->K = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(msg.k.data());
-}
-
 auto Vision::pixels_to_world_coordinate(const Eigen::Vector2d& pos) -> Eigen::Vector3d {
     // Convert the pixel coordinate to homogeneous form.
     Eigen::Vector3d p = { pos.x(), pos.y(), 1 };
@@ -135,22 +132,21 @@ auto Vision::pixels_to_world_coordinate(const Eigen::Vector2d& pos) -> Eigen::Ve
      * Calculate Scale(λ)：
      * 
      * Pc = R * Pw + t  ==>  Pw = R^T * Pc - R^T * t (1)
-     * p = (K * Pc)/λ   ==>  Pc = λ * K^-1 * p       (2)
+     * λ * p = K * Pc   ==>  Pc = λ * K^-1 * p       (2)
      * Substitute equation (2) into (1), get Pw = R^T * λ * K^-1 * p - R^T * t
      * 
      * We choose an arbitary 3D coordinate on ground which Z-component equals 0(Zw = 0).
      * So, for Z-component, assume Zw = 0, then we get:
      *      Zw = R^T * Zc - R^T * t   
      * ==>  R^T * Zc - R^T * t  = 0   
-     * ==>  R^T * λ * K^-1 * z - R^T * t  = 0  
-     * ==>  λ = R^T * t /  R^T * K^-1 * z
+     * ==>  R^T * λ * K^-1 * Zc - R^T * t  = 0  
+     * ==>  λ = R^T * t /  R^T * K^-1 * Zc
      */
 
     auto scale =  (R_T * t)[2] / (R_T * inv_K * p)[2];
 
     // Calculate camera coordinate (Pc = λ * K^-1 * p )
     auto Pc = scale * inv_K * p;
-    RCLCPP_INFO(rclcpp::get_logger(""), "Camera Coordinate: (%f, %f, %f)", Pc.x(), Pc.y(), Pc.z());
 
     // Calculate world coordinate (Pw = R^T * Pc - R^T * t)
     Eigen::Vector3d Pw = R_T * Pc - R_T * t;
@@ -170,6 +166,7 @@ auto Vision::initialize() -> void {
     this->calibration = load_config(std::filesystem::current_path().string() + "/src/functional/perception/vision/config/calibration.yaml");
 
     // Get extrinsic parameters
+    get_intrinsic_params();
     get_extrinsic_params();
 
     // Complete initialization and notify all other nodes
@@ -199,12 +196,8 @@ auto Vision::initialize_camera_module() -> void {
         std::bind(&Vision::receive_infrared_frame, this, std::placeholders::_1)
     );
 
-
-    this->sub_camera_info_rgb = this->create_subscription<sensor_msgs::msg::CameraInfo>(
-        "/camera/camera_info/rgb",
-        1,
-        std::bind(&Vision::receive_camera_info_rgb, this, std::placeholders::_1)
-    );
+    this->cli_camera_request =  this->create_client<peripheral_msgs::srv::CameraRequest>("/camera/request");
+    this->cli_camera_request->wait_for_service();
 }
 
 auto Vision::initialize_kinematics_calculator_module() -> void {
@@ -290,10 +283,10 @@ auto Vision::get_extrinsic_params() -> void {
     Eigen::Matrix4d T = wrist_pose * D_X * R_Z_theta;
 
     // Add offset along X axis
-    auto offset = 0.0;
+    auto offset_X = 0.0;
 
     try {
-        offset = this->calibration["kinematics"]["offset"].begin()->as<double>();
+        offset_X = this->calibration["kinematics"]["offset"].begin()->as<double>();
     } catch (const std::exception& e) {
         RCLCPP_ERROR(
             rclcpp::get_logger(""), 
@@ -304,13 +297,53 @@ auto Vision::get_extrinsic_params() -> void {
             e.what()
         );
 
-        offset = 0.0;
+        offset_X = 0.0;
     }
 
-    T(0, 3) += offset;
+    T(0, 3) += offset_X;
 
     // Get the camera frame with repect to base frame
     this->T = invert_transformation_matrix(T);
+}
+
+auto Vision::get_intrinsic_params() -> void {
+    auto request = std::make_shared<peripheral_msgs::srv::CameraRequest::Request>();
+    request->type = static_cast<uint8_t>(CameraRequestType::QUERY_CAMERA_INFO);
+
+    auto future = this->cli_camera_request->async_send_request(request);
+
+    if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS) {
+        RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__
+        );
+
+        return;
+    }
+
+    auto response = future.get();
+    if (!response->success) {
+        RCLCPP_INFO(rclcpp::get_logger(""), "Failed to get the camera information.");
+        return;
+    }
+
+    auto it = std::find_if(
+        response->camera_info_array.begin(), 
+        response->camera_info_array.end(), 
+        [](const sensor_msgs::msg::CameraInfo& info){
+            return info.header.frame_id == "rgb"; 
+        }
+    );
+
+    if (it == response->camera_info_array.end()) {
+        RCLCPP_INFO(rclcpp::get_logger(""), "Failed to get the camera RGB information.");
+        return;
+    }
+
+    this->K = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(it->k.data());
 }
 
 

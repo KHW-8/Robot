@@ -8,6 +8,7 @@ endif()
 ## Find dependencies ##
 # Core
 find_package(kinematics_msgs REQUIRED)
+find_package(peripheral_msgs REQUIRED)
 # ROS
 find_package(ament_cmake REQUIRED)
 find_package(cv_bridge REQUIRED)
@@ -42,11 +43,13 @@ target_include_directories(vision PUBLIC
     ${CMAKE_SOURCE_DIR}/include/vision
     ${CMAKE_SOURCE_DIR}/../../global/include/math
     ${CMAKE_SOURCE_DIR}/../../global/include/kinematics
+    ${CMAKE_SOURCE_DIR}/../../../hardware/global/include
     ${CMAKE_SOURCE_DIR}/../../control/kinematics/include/kinematics_calculator/part
 )
 
 target_link_libraries(vision PUBLIC
     # Core
+    peripheral_msgs::peripheral_msgs
     kinematics_msgs::kinematics_msgs
     # OpenCV
     opencv_core

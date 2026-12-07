@@ -64,7 +64,7 @@ add_executable(camera src/camera/camera.cpp)
 
 target_include_directories(camera PUBLIC
     ${CMAKE_SOURCE_DIR}/include/camera
-    ${CMAKE_SOURCE_DIR}/include/peripheral
+    ${CMAKE_SOURCE_DIR}/../global/include
     ${CMAKE_SOURCE_DIR}/../../3rdparty/sdk/depth_camera/deptrum/aurora900/include    
 )
 

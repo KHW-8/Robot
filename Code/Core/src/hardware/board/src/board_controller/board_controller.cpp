@@ -355,10 +355,8 @@ auto BoardController::store_board_packet(const std::vector<uint8_t>& packet) -> 
 
 auto BoardController::initialize() -> void {
     // Connect to board
-    const auto& res = connect("/dev/ttyACM0");
-
-    // Create a thread which receiving packet from board
-    if (res)
+    if (connect("/dev/ttyACM0"))
+        // Create a thread which receiving packet from board
         this->thread_receive = std::thread(&BoardController::receive_board_packet, this);
     else {
         RCLCPP_ERROR(

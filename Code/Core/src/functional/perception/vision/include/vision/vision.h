@@ -4,6 +4,7 @@
 //////////* Headers *//////////
 
 /* Core */
+#include "peripheral_msgs/srv/camera_request.hpp"
 #include "kinematics_msgs/srv/pose.hpp"
 
 /* Eigen */
@@ -17,7 +18,6 @@
 #include <rclcpp/service.hpp>
 #include <rclcpp/subscription.hpp>
 #include <sensor_msgs/msg/image.hpp>
-#include "sensor_msgs/msg/camera_info.hpp"
 #include "std_srvs/srv/trigger.hpp"
 
 /* OpenCV */
@@ -71,8 +71,6 @@ private:
     auto receive_depth_frame(const sensor_msgs::msg::Image& msg) -> void;
     auto receive_infrared_frame(const sensor_msgs::msg::Image& msg) -> void;
 
-    auto receive_camera_info_rgb(const sensor_msgs::msg::CameraInfo& msg) -> void;
-
     // Convert
     auto pixels_to_world_coordinate(const Eigen::Vector2d& pos) -> Eigen::Vector3d;
 
@@ -87,6 +85,7 @@ private:
     // Get
     auto get_wrist_pose() -> Eigen::Matrix4d;
     auto get_extrinsic_params() -> void;
+    auto get_intrinsic_params() -> void;
 
     // Recognition
     auto recognize_color(const sensor_msgs::msg::Image& msg, Color color) -> void;
@@ -102,13 +101,12 @@ private:
 
     // Client
     rclcpp::Client<kinematics_msgs::srv::Pose>::SharedPtr cli_kinematics_calculator;
+    rclcpp::Client<peripheral_msgs::srv::CameraRequest>::SharedPtr cli_camera_request;
 
     // Subscription
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_bgr_frame;
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_depth_frame;
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_infrared_frame;
-
-    rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr sub_camera_info_rgb;
 
     // Service
     rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr srv_init;

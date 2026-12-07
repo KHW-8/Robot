@@ -41,7 +41,7 @@ target_include_directories(kinematics_calculator PRIVATE
     ${CMAKE_SOURCE_DIR}/../../global/include/utility
     ${CMAKE_SOURCE_DIR}/../../global/include/kinematics
     ${CMAKE_SOURCE_DIR}/../../global/include/utility
-    ${CMAKE_SOURCE_DIR}/../../../hardware/peripheral/include/bus_servo
+    ${CMAKE_SOURCE_DIR}/../../../hardware/global/include
 )
 
 target_link_libraries(kinematics_calculator PRIVATE

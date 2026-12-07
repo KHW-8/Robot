@@ -34,7 +34,7 @@ add_executable(robot_controller ${robot_controller_src})
 target_include_directories(robot_controller PRIVATE
     ${CMAKE_SOURCE_DIR}/include/robot_controller
     ${CMAKE_SOURCE_DIR}/global/include/utility
-    ${CMAKE_SOURCE_DIR}/../../hardware/peripheral/include/bus_servo
+    ${CMAKE_SOURCE_DIR}/../../hardware/global/include
     ${CMAKE_SOURCE_DIR}/../../functional/control/kinematics/include/kinematics_calculator/part
 )
 

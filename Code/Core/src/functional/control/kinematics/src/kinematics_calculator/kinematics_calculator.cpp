@@ -9,7 +9,7 @@
 #include "kinematics_msgs/srv/pose.hpp"
 #include "part.h"
 //// Hardware
-#include "bus_servo.h"
+#include "peripheral_request.h"
 #include "peripheral_msgs/msg/bus_servo.hpp"
 //// Global
 #include "math.h"
@@ -451,7 +451,7 @@ auto KinematicsCalculator::initialize_servo_angle_relation_map() -> void {
 auto KinematicsCalculator::read_bus_servo_angles() -> std::vector<peripheral_msgs::msg::BusServo> {
     // Create request
     auto request = std::make_shared< peripheral_msgs::srv::BusServoRequest::Request>();
-    request->cmd = static_cast<uint8_t>(BusServoCMD::READ_ANGLE);
+    request->type = static_cast<uint8_t>(BusServoRequestType::READ_ANGLE);
 
     for (int i = 1; i <= 6; i++) {
         // Generate servo message

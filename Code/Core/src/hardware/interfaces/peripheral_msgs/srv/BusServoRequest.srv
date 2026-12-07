@@ -1,5 +1,5 @@
-uint8 cmd
+uint8 type
 peripheral_msgs/BusServo[] servos
 ---
-uint8 cmd
+uint8 type
 peripheral_msgs/BusServo[] servos

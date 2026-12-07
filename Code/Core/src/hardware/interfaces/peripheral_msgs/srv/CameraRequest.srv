@@ -1,0 +1,4 @@
+uint8 type
+---
+bool success
+sensor_msgs/CameraInfo[] camera_info_array
