@@ -322,7 +322,7 @@ auto BoardController::receive_msg() -> void {
     std::string line;
     std::getline(is, line);
 
-    std::cout << line << std::endl;
+    RCLCPP_INFO(this->get_logger(), "%s", line.c_str());
 }
 
 auto BoardController::store_board_packet(const std::vector<uint8_t>& packet) -> void {

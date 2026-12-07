@@ -2,14 +2,18 @@
 #include "vision.h"
 
 /* Core */
+#include "kinematics_msgs/srv/pose.hpp"
 #include "math.h"
 #include "kinematics.h"
+#include "part.h"
 
 /* Eigen */
+#include <cstdint>
 #include <eigen3/Eigen/src/Core/Matrix.h>
 #include <eigen3/Eigen/src/Core/util/Constants.h>
 
 /* OpenCV */
+#include <exception>
 #include <opencv2/core.hpp>
 #include <opencv2/core/mat.hpp>
 #include <opencv2/core/types.hpp>
@@ -19,6 +23,8 @@
 /* ROS */
 #include <cv_bridge/cv_bridge.hpp>
 #include <rclcpp/executors.hpp>
+#include <rclcpp/executors/multi_threaded_executor.hpp>
+#include <rclcpp/future_return_code.hpp>
 #include <rclcpp/logger.hpp>
 #include <rclcpp/logging.hpp>
 #include "sensor_msgs/msg/camera_info.hpp"
@@ -43,7 +49,7 @@
 
 //////////* Global Variables *//////////
 
-double perpendicular_distance_between_link4_and_camera_z_axes = 0.03;
+double perpendicular_distance_between_link4_and_camera_z_axes = 0.04;
 
 ////////////////////////////////////////
 
@@ -129,11 +135,11 @@ auto Vision::pixels_to_world_coordinate(const Eigen::Vector2d& pos) -> Eigen::Ve
      * Calculate Scale(λ)：
      * 
      * Pc = R * Pw + t  ==>  Pw = R^T * Pc - R^T * t (1)
-     * Pc = λ * K^-1 * p                             (2)
+     * p = (K * Pc)/λ   ==>  Pc = λ * K^-1 * p       (2)
      * Substitute equation (2) into (1), get Pw = R^T * λ * K^-1 * p - R^T * t
      * 
      * We choose an arbitary 3D coordinate on ground which Z-component equals 0(Zw = 0).
-     * So, for Z-component, we get:
+     * So, for Z-component, assume Zw = 0, then we get:
      *      Zw = R^T * Zc - R^T * t   
      * ==>  R^T * Zc - R^T * t  = 0   
      * ==>  R^T * λ * K^-1 * z - R^T * t  = 0  
@@ -142,9 +148,13 @@ auto Vision::pixels_to_world_coordinate(const Eigen::Vector2d& pos) -> Eigen::Ve
 
     auto scale =  (R_T * t)[2] / (R_T * inv_K * p)[2];
 
-    // Calculate world coordinate (Pw = R^T * Pc - R^T * t)
+    // Calculate camera coordinate (Pc = λ * K^-1 * p )
     auto Pc = scale * inv_K * p;
+    RCLCPP_INFO(rclcpp::get_logger(""), "Camera Coordinate: (%f, %f, %f)", Pc.x(), Pc.y(), Pc.z());
+
+    // Calculate world coordinate (Pw = R^T * Pc - R^T * t)
     Eigen::Vector3d Pw = R_T * Pc - R_T * t;
+    Pw.z() = 0.03;
     nsimplify(Pw);
 
     return Pw;
@@ -152,11 +162,25 @@ auto Vision::pixels_to_world_coordinate(const Eigen::Vector2d& pos) -> Eigen::Ve
 
 
 auto Vision::initialize() -> void {
-    // Waiting for camera
-    this->cli_camera = this->create_client<std_srvs::srv::Trigger>("/camera/initialization_complete");
-    this->cli_camera->wait_for_service();
+    initialize_camera_module();
+    initialize_kinematics_calculator_module();
 
-    // Create subscriptions
+    // Load config
+    this->color = load_config(std::filesystem::current_path().string() + "/src/functional/perception/vision/config/color.yaml");
+    this->calibration = load_config(std::filesystem::current_path().string() + "/src/functional/perception/vision/config/calibration.yaml");
+
+    // Get extrinsic parameters
+    get_extrinsic_params();
+
+    // Complete initialization and notify all other nodes
+    this->srv_init = this->create_service<std_srvs::srv::Trigger>(
+        "~/initialization_complete", 
+        std::bind(&Vision::initialization_complete, this, std::placeholders::_1, std::placeholders::_2)
+    );
+}
+
+// Create subscriptions
+auto Vision::initialize_camera_module() -> void {
     this->sub_bgr_frame = this->create_subscription<sensor_msgs::msg::Image>(
         "/camera/frame/bgr", 
         1, 
@@ -181,20 +205,13 @@ auto Vision::initialize() -> void {
         1,
         std::bind(&Vision::receive_camera_info_rgb, this, std::placeholders::_1)
     );
-
-    // Load config
-    this->color = load_config(std::filesystem::current_path().string() + "/src/functional/perception/vision/config/color.yaml");
-    this->extrinsic = load_config(std::filesystem::current_path().string() + "/src/functional/perception/vision/config/extrinsic.yaml");
-
-    // Parse config
-    parse_config();
-
-    // Complete initialization and notify all other nodes
-    this->srv_init = this->create_service<std_srvs::srv::Trigger>(
-        "~/initialization_complete", 
-        std::bind(&Vision::initialization_complete, this, std::placeholders::_1, std::placeholders::_2)
-    );
 }
+
+auto Vision::initialize_kinematics_calculator_module() -> void {
+    this->cli_kinematics_calculator = this->create_client<kinematics_msgs::srv::Pose>("/kinematics_calculator/pose");
+    this->cli_kinematics_calculator->wait_for_service();
+}
+
 
 auto Vision::load_config(const std::string& path) -> YAML::Node {
     YAML::Node node;
@@ -217,37 +234,83 @@ auto Vision::load_config(const std::string& path) -> YAML::Node {
     return node;
 }
 
-auto Vision::parse_config() -> void {
+auto Vision::get_wrist_pose() -> Eigen::Matrix4d {
+    auto request = std::make_shared<kinematics_msgs::srv::Pose::Request>();
+    request->part = static_cast<uint8_t>(Part::WRIST);
+
+    auto future = this->cli_kinematics_calculator->async_send_request(request);
+
+    RCLCPP_INFO(this->get_logger(), "Sent request.");
+
+    if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS)  {
+        RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__
+        );
+
+        return {};
+    }
+
+    auto response = future.get();
+    if (!response->success) {
+        RCLCPP_INFO(rclcpp::get_logger(""), "Failed to get the wrist pose.");
+
+        return {};
+    }
+
+    return Eigen::Matrix<double, 4, 4, Eigen::RowMajor>( response->pose.data() );
+}
+
+
+auto Vision::get_extrinsic_params() -> void {
+   /* Get wrist pose */
+    auto wrist_pose = get_wrist_pose();
+
     /* Calculate extrinsic parameters */
-    // Parse config file and get robot arm tranformation matrix
-    auto T_robot_arm = Eigen::Matrix<double, 4, 4, Eigen::RowMajor>(
-        extrinsic["extrinsic"].as<std::vector<double>>().data()
-    );
-
-    // Add a rotation about Z axis and a translation along Y axis to robot arm tranformation matrix
-    double theta = -90;
-
+    // Add a translation along X axis and a rotation about Z axis to robot wrist tranformation matrix
+    Eigen::Matrix4d D_X{
+        {1, 0, 0, -perpendicular_distance_between_link4_and_camera_z_axes},
+        {0, 1, 0, 0},
+        {0, 0, 1, 0},
+        {0, 0, 0, 1}
+    };
+    
+    double theta = 90;
     Eigen::Matrix4d R_Z_theta {
-        {std::cos(deg_to_rad(theta)), std::sin(deg_to_rad(theta)), 0,   0},
+        {std::cos(deg_to_rad(theta)), -std::sin(deg_to_rad(theta)), 0,   0},
         {std::sin(deg_to_rad(theta)), std::cos(deg_to_rad(theta)), 0,   0},
         {0,                                     0,                                     1,   0},
         {0,                                     0,                                     0,   1}
     };
     nsimplify(R_Z_theta);
     
-    
-    Eigen::Matrix4d D_Y{
-        {1, 0, 0, 0},
-        {0, 1, 0, perpendicular_distance_between_link4_and_camera_z_axes},
-        {0, 0, 1, 0},
-        {0, 0, 0, 1}
-    };
+    Eigen::Matrix4d T = wrist_pose * D_X * R_Z_theta;
 
-    auto T = T_robot_arm * D_Y * R_Z_theta;
+    // Add offset along X axis
+    auto offset = 0.0;
 
+    try {
+        offset = this->calibration["kinematics"]["offset"].begin()->as<double>();
+    } catch (const std::exception& e) {
+        RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: %s", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__, 
+            e.what()
+        );
 
-    // Inverse the transformation matrix to get extrinsic parameters (The real transformation matrix that we want).
-    this->T = inverse_transformation_matrix(T);
+        offset = 0.0;
+    }
+
+    T(0, 3) += offset;
+
+    // Get the camera frame with repect to base frame
+    this->T = invert_transformation_matrix(T);
 }
 
 
@@ -300,9 +363,9 @@ auto Vision::recognize_color(const sensor_msgs::msg::Image& msg,
         }
     }
 
-    // cv::imshow("BGR", bgr_frame);
-    // cv::imshow("Thresholding", thresholded_frame);
-    // cv::waitKey(1);
+    cv::imshow("BGR", bgr_frame);
+    cv::imshow("Thresholding", thresholded_frame);
+    cv::waitKey(1);
 }
 
 
@@ -325,15 +388,12 @@ auto Vision::find_center_point(const sensor_msgs::msg::Image& msg) -> void {
 
         if (max_it != contours.end()) {
             auto rect = cv::minAreaRect(*max_it);
-
-            RCLCPP_INFO(rclcpp::get_logger(""), "Center:%f, %f", rect.center.x, rect.center.y);
-            RCLCPP_INFO(rclcpp::get_logger(""), "Angle:%f", rect.angle);
+            RCLCPP_INFO(rclcpp::get_logger(""), "Center: (%f, %f)", rect.center.x, rect.center.y);
+            RCLCPP_INFO(rclcpp::get_logger(""), "Angle: %f", rect.angle);
 
             auto P = pixels_to_world_coordinate({ rect.center.x, rect.center.y });
 
-            RCLCPP_INFO(rclcpp::get_logger(""), 
-                                         "X: %f, Y: %f, Z: %f", 
-                                        P.x(), P.y(), P.z());
+            RCLCPP_INFO(rclcpp::get_logger(""), "Wolrd Coordinate: (%f, %f, %f)", P.x(), P.y(), P.z());
         }
     }
 }
@@ -341,7 +401,13 @@ auto Vision::find_center_point(const sensor_msgs::msg::Image& msg) -> void {
 
 auto main(int argc, char** argv) -> int {
     rclcpp::init(argc, argv);
-    rclcpp::spin(std::make_shared<Vision>());
+
+    auto node = std::make_shared<Vision>();
+
+    rclcpp::executors::MultiThreadedExecutor executor;
+    executor.add_node(node);
+    executor.spin();
+
     rclcpp::shutdown();
 
     return 0;

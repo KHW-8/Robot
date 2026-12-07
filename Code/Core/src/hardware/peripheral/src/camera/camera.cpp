@@ -46,11 +46,11 @@ auto Camera::instric_param_to_camera_info(const deptrum::Intrinsic& param) -> se
      *     [ 0,  0,  1  ]
      */
     camera_info.k = {
-        param.focal_length[0],
+        -param.focal_length[0],
         0,
         param.principal_point[0],
         0,
-        param.focal_length[1],
+        -param.focal_length[1],
         param.principal_point[1],
         0,
         0,

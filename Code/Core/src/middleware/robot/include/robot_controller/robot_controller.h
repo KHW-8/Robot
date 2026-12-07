@@ -7,7 +7,7 @@
 //// Application
 #include "gui_msgs/msg/command.hpp"
 //// Functional
-#include "kinematics_msgs/srv/pose.hpp"
+#include "kinematics_msgs/srv/angles.hpp"
 //// Hardware
 #include "peripheral_msgs/msg/bus_servo.hpp"
 #include "peripheral_msgs/msg/buzzer.hpp"
@@ -52,7 +52,7 @@ public:
         
     auto set_led(const std::vector<peripheral_msgs::msg::LED>& leds) -> void;
 
-    auto set_end_effector_pose(double x, double y, double z, double pitch) -> void;
+    auto set_end_effector_pos(double x, double y, double z, double pitch) -> void;
 
     auto test() -> void;
 
@@ -93,7 +93,7 @@ private:
     rclcpp::Client<peripheral_msgs::srv::BusServoRequest>::SharedPtr cli_servo;
     // Kinematics Calculator
     rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr cli_kinematics_calculator_ready;
-    rclcpp::Client<kinematics_msgs::srv::Pose>::SharedPtr cli_kinematics_calculator;
+    rclcpp::Client<kinematics_msgs::srv::Angles>::SharedPtr cli_kinematics_calculator;
     // Vision
     rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr cli_vision_ready;
 

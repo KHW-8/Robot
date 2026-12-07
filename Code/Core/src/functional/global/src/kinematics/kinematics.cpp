@@ -27,7 +27,7 @@ auto rotation_matrix_to_rpy(Eigen::Matrix3d R) -> Eigen::Vector3d {
     return Eigen::Vector3d{ roll, pitch, yaw};
 }
 
-auto inverse_transformation_matrix(Eigen::Matrix4d T) -> Eigen::Matrix4d {
+auto invert_transformation_matrix(Eigen::Matrix4d T) -> Eigen::Matrix4d {
      auto R = T.block(0, 0,3, 3);
      auto t = T.topRightCorner<3, 1>();
 
@@ -39,6 +39,8 @@ auto inverse_transformation_matrix(Eigen::Matrix4d T) -> Eigen::Matrix4d {
     inversed_T.block<3, 3>(0, 0) = RT;
     inversed_T.block<3, 1>(0, 3) = p;
     inversed_T.block<1, 4>(3, 0) = Eigen::Vector4d{0, 0, 0 , 1};
+
+    nsimplify(inversed_T);
 
     return inversed_T;
 }

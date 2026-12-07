@@ -165,7 +165,18 @@ auto BusServo::read_pos(const std::vector<peripheral_msgs::msg::BusServo::_id_ty
     // Send request
     auto future = this->cli_board_controller->async_send_request(request);
 
-    future.wait_for(std::chrono::seconds(10));
+    // Wait for response
+    if (future.wait_for(std::chrono::seconds(10)) !=  std::future_status::ready) {
+        RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__
+        );
+
+        return {};
+    }
 
     auto response = future.get();
     return handle_packet(response->data);

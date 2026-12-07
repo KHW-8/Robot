@@ -3,16 +3,18 @@
 #include "robot_controller.h"
 
 /* Core */
+//// Kinematics
+#include "part.h"
 //// Hardware
 #include "bus_servo.h"
 #include "gui_msgs/msg/command.hpp"
-#include "kinematics_msgs/srv/pose.hpp"
 #include "peripheral_msgs/msg/bus_servo.hpp"
 #include "peripheral_msgs/srv/bus_servo_request.hpp"
 #include "peripheral_msgs/srv/buzzer_request.hpp"
 #include "peripheral_msgs/srv/led_request.hpp"
 
 /* ROS2 */
+#include <chrono>
 #include <rclcpp/executors.hpp>
 #include <rclcpp/executors/multi_threaded_executor.hpp>
 #include <rclcpp/future_return_code.hpp>
@@ -133,8 +135,9 @@ auto RobotController::set_led(peripheral_msgs::msg::LED::_id_type led_id,
     set_led({ led });
 }
 
-auto RobotController::set_end_effector_pose(double x, double y, double z, double pitch)-> void {
-    auto request = std::make_shared<kinematics_msgs::srv::Pose::Request>();
+auto RobotController::set_end_effector_pos(double x, double y, double z, double pitch)-> void {
+    auto request = std::make_shared<kinematics_msgs::srv::Angles::Request>();
+    request->part = static_cast<uint8_t>(Part::END_EFFECTOR);
     request->pose.position.x = x;
     request->pose.position.y = y;
     request->pose.position.z = z;
@@ -143,7 +146,7 @@ auto RobotController::set_end_effector_pose(double x, double y, double z, double
     auto future = this->cli_kinematics_calculator->async_send_request(request);
 
     if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS) {
-         RCLCPP_ERROR(
+        RCLCPP_ERROR(
             rclcpp::get_logger(""), 
             "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
             __FILE__, 
@@ -170,15 +173,15 @@ auto RobotController::test() -> void {
 
     std::this_thread::sleep_for(std::chrono::seconds(1));
     RCLCPP_INFO(this->get_logger(), "A");
-    set_end_effector_pose( 0.13, 0, 0.05, 180);
+    set_end_effector_pos( 0.13, 0, 0.05, 180);
 
     std::this_thread::sleep_for(std::chrono::seconds(1));
     RCLCPP_INFO(this->get_logger(), "B");
-    set_end_effector_pose( 0.13, 0, 0.07, 180);
+    set_end_effector_pos( 0.13, 0, 0.07, 180);
 
     std::this_thread::sleep_for(std::chrono::seconds(1));
     RCLCPP_INFO(this->get_logger(), "C");
-    set_end_effector_pose( 0.13, -0.05, 0.005, 180);
+    set_end_effector_pos( 0.13, -0.05, 0.005, 180);
 }
 
 auto RobotController::read_servo_pos(const std::vector<peripheral_msgs::msg::BusServo::_id_type>& ids) -> void {
@@ -311,7 +314,7 @@ auto RobotController::initialize_kinematics_calculator() -> void {
     this->cli_kinematics_calculator_ready = this->create_client<std_srvs::srv::Trigger>("/kinematics_calculator/initialization_complete");
     this->cli_kinematics_calculator_ready->wait_for_service();
 
-    this->cli_kinematics_calculator = this->create_client<kinematics_msgs::srv::Pose>("/kinematics_calculator/pose");
+    this->cli_kinematics_calculator = this->create_client<kinematics_msgs::srv::Angles>("/kinematics_calculator/angles");
 }
 
 

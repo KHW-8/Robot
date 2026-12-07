@@ -4,6 +4,7 @@
 //////////* Headers *//////////
 
 /* Core */
+#include "kinematics_msgs/srv/pose.hpp"
 
 /* Eigen */
 #include <eigen3/Eigen/Dense>
@@ -77,12 +78,15 @@ private:
 
     // Initialization
     auto initialize() -> void;
+    auto initialize_camera_module() -> void;
+    auto initialize_kinematics_calculator_module() -> void;
 
     // Load
     auto load_config(const std::string& path) -> YAML::Node;
 
-    // Parse
-    auto parse_config() -> void;
+    // Get
+    auto get_wrist_pose() -> Eigen::Matrix4d;
+    auto get_extrinsic_params() -> void;
 
     // Recognition
     auto recognize_color(const sensor_msgs::msg::Image& msg, Color color) -> void;
@@ -91,13 +95,13 @@ private:
 private:
     // Config
     YAML::Node color;
-    YAML::Node extrinsic;
+    YAML::Node calibration;
 
     Eigen::Matrix3d K;
     Eigen::Matrix4d T;
 
     // Client
-    rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr cli_camera;
+    rclcpp::Client<kinematics_msgs::srv::Pose>::SharedPtr cli_kinematics_calculator;
 
     // Subscription
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_bgr_frame;

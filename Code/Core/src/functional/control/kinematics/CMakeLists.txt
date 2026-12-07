@@ -7,6 +7,7 @@ endif()
 
 ## Find dependencies ##
 # Core
+find_package(board_msgs REQUIRED)
 find_package(kinematics_msgs REQUIRED)
 # ROS
 find_package(ament_cmake REQUIRED)
@@ -34,15 +35,18 @@ add_executable(kinematics_calculator ${kinematics_calculator_src})
 target_include_directories(kinematics_calculator PRIVATE
     ${CMAKE_SOURCE_DIR}/include/kinematics_calculator
     ${CMAKE_SOURCE_DIR}/include/kinematics_calculator/DH_parameter
-    ${CMAKE_SOURCE_DIR}/include/kinematics_calculator/math
     ${CMAKE_SOURCE_DIR}/include/kinematics_calculator/kinematics
+    ${CMAKE_SOURCE_DIR}/include/kinematics_calculator/part
     ${CMAKE_SOURCE_DIR}/../../global/include/math
     ${CMAKE_SOURCE_DIR}/../../global/include/utility
     ${CMAKE_SOURCE_DIR}/../../global/include/kinematics
+    ${CMAKE_SOURCE_DIR}/../../global/include/utility
+    ${CMAKE_SOURCE_DIR}/../../../hardware/peripheral/include/bus_servo
 )
 
 target_link_libraries(kinematics_calculator PRIVATE
     # Core
+    board_msgs::board_msgs
     kinematics_msgs::kinematics_msgs
     # ROS
     rclcpp::rclcpp

@@ -1,0 +1,6 @@
+uint8 part
+geometry_msgs/Pose pose
+float64 pitch
+---
+bool success
+peripheral_msgs/BusServo[] servos

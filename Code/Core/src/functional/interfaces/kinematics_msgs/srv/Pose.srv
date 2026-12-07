@@ -1,5 +1,4 @@
-geometry_msgs/Pose pose
-float64 pitch
+uint8 part
 ---
 bool success
-peripheral_msgs/BusServo[] servos
+float64[] pose

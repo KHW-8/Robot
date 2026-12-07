@@ -42,6 +42,7 @@ target_include_directories(vision PUBLIC
     ${CMAKE_SOURCE_DIR}/include/vision
     ${CMAKE_SOURCE_DIR}/../../global/include/math
     ${CMAKE_SOURCE_DIR}/../../global/include/kinematics
+    ${CMAKE_SOURCE_DIR}/../../control/kinematics/include/kinematics_calculator/part
 )
 
 target_link_libraries(vision PUBLIC

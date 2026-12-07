@@ -58,7 +58,6 @@ auto InverseKinematics::calculate(SymEngine::DenseMatrix T, std::map<uint8_t, st
 auto InverseKinematics::calculate(Eigen::Matrix4d T, std::map<uint8_t, std::pair<double, double> > angle_interval_map) -> std::vector<Solution> {
     /*
      * This transformation matrix have 4 inverse kinematics solutions
-     *      Θ1       Θ5         Θ234        Θ3
      * 1    Θ1       Θ5         +           +
      * 2    Θ1       Θ5         +           -
      * 3    Θ1 + Π   Θ5 + Π     -           +
@@ -67,27 +66,87 @@ auto InverseKinematics::calculate(Eigen::Matrix4d T, std::map<uint8_t, std::pair
     std::vector<Solution> solutions;
 
     // Get needed elements from transformation matrix
+    const auto& r11 = T(0, 0);
+    const auto& r12 = T(0, 1);
     const auto& r13 = T(0, 2);
+    const auto& r21 = T(1, 0);
+    const auto& r22 = T(1, 1);
     const auto& r23 = T(1, 2);
-    const auto& r31 = T(2, 0);
-    const auto& r32 = T(2, 1);
     const auto& r33 = T(2, 2);
     const auto& px = T(0, 3);
     const auto& py = T(1, 3);
     const auto& pz = T(2, 3);
 
     /* The first two solution */
-    // Θ1
+    /*
+     * Θ1
+     * 
+     * px = (a2*c2 + a3*c23 + (d5 + d6)s234)*c1
+     * py = (a2*c2 + a3*c23 + (d5 + d6)s234)*s1
+     * 
+     * Θ1 = atan2(py, px)
+     *    = atan2(s1, c1)
+     */
     const auto& theta1 = rad_to_deg(std::atan2(py, px));
+    const auto& theta1_prime = rad_to_deg(std::atan2(nsimplify(-py), nsimplify(-px)));
 
-    // Θ5
-    const auto& theta5 = rad_to_deg(std::atan2(r32, nsimplify(-r31)));
+    /* 
+     * Θ5
+     *
+     * (1) 
+     * r11 = -s1*s5 + c1*c5*c234 
+     * r21 = c1*s5 + s1*c5*c234
+
+     * Set A = r11*s1 - r21*c1
+     *       = -s1^2*s5 + s1*c1*c5*c234 - c1^2*s5 - s1*c1*c5*c234
+     *       = -(s1^2*s5 + c1^2*s5)
+     *       = -s5
+     *
+     * (2)
+     * r12 = -s1*c5 - c1*s5*c234
+     * r22 = c1*c5 -s1*s5*c234
+     * 
+     * Set B = r12*s1 - r22*c1
+     *       = -s1^2*c5 + s1*c1*s5*c234 - c1^2*c5 - s1*c1*s5*c234
+     *       = -(s1^2*c5 + c1^2*c5)
+     *       = -c5
+     *
+     * (3)
+     * Θ5 = atan2(A, B)
+     *    = atan2(-s5, -c5)
+     *    = atan2(s5, c5)
+     */
+    auto A = nsimplify(r11*std::sin(deg_to_rad(theta1)) - r21*std::cos(deg_to_rad(theta1)));
+    auto B = nsimplify(r12*std::sin(deg_to_rad(theta1)) - r22*std::cos(deg_to_rad(theta1)));
+    const auto& theta5 = rad_to_deg(std::atan2(A, B));
+
+    A = nsimplify(r11*std::sin(deg_to_rad(theta1_prime)) - r21*std::cos(deg_to_rad(theta1_prime)));
+    B = nsimplify(r12*std::sin(deg_to_rad(theta1_prime)) - r22*std::cos(deg_to_rad(theta1_prime)));
+    const auto& theta5_prime = rad_to_deg(std::atan2(A, B));
     
-    // Θ2 + Θ3 + Θ4
-    const auto& s234 = r13*std::cos(deg_to_rad(theta1)) + r23*std::sin(deg_to_rad(theta1));
-    const auto& c234 = r33;
-    auto theta234 = rad_to_deg(std::atan2(s234, c234)); 
-    theta234 = theta234 < 0 ? theta234 + 360 : theta234;
+    /*
+     * Θ2 + Θ3 + Θ4
+     *
+     * (1)
+     * r13 = s234*⋅c1
+     * r23 = s234*⋅21
+     *
+     * r13*c1 + r23*s1 = s234*⋅c1^2 + s234*⋅s1^2
+     *                 = s234
+     *  
+     * (2)
+     * r33 = c234
+     *
+     * (3)
+     * Θ234 = atan2(r13*c1 + r23*s1, r33)
+     *      = atan2(s234, c234)
+     */
+    auto s234 = r13*std::cos(deg_to_rad(theta1)) + r23*std::sin(deg_to_rad(theta1));
+    auto c234 = r33;
+    const auto theta234 = rad_to_deg(std::atan2(s234, c234)); 
+
+    s234 = r13*std::cos(deg_to_rad(theta1_prime)) + r23*std::sin(deg_to_rad(theta1_prime));
+    const auto theta234_prime = rad_to_deg(std::atan2(s234, c234)); 
 
     auto v = calculate_theta2_theta3_theta4(px, py, pz, theta1, theta234);
     for (auto& s : v) {
@@ -98,10 +157,6 @@ auto InverseKinematics::calculate(Eigen::Matrix4d T, std::map<uint8_t, std::pair
     solutions.insert(solutions.end(), v.begin(), v.end());
 
     /* The last two solution */
-    const auto& theta1_prime = theta1 + 180;
-    const auto& theta5_prime = theta5 + 180;
-    const auto& theta234_prime = -theta234 < 0 ? -theta234 + 360 : -theta234;
-
     v = calculate_theta2_theta3_theta4(px, py, pz, theta1_prime, theta234_prime);
     for (auto& s : v) {
         s.theta_value_map[1] = theta1_prime;
@@ -127,6 +182,7 @@ auto InverseKinematics::calculate(Eigen::Vector3d P, double pitch, std::map<uint
     /* The first two solution */
     // Θ1
     const auto& theta1 = rad_to_deg(std::atan2(py, px));
+    const auto& theta1_prime = rad_to_deg(std::atan2(nsimplify(-py), nsimplify(-px)));
 
     // Θ5
     const auto& theta5 = 0;
@@ -143,7 +199,6 @@ auto InverseKinematics::calculate(Eigen::Vector3d P, double pitch, std::map<uint
     solutions.insert(solutions.end(), v.begin(), v.end());
 
     /* The last two solution */
-    const auto& theta1_prime = theta1 + 180;
     v = calculate_theta2_theta3_theta4(px, py, pz, theta1_prime, theta234);
     for (auto& s : v) {
         s.theta_value_map[1] = theta1_prime;
@@ -166,21 +221,20 @@ auto InverseKinematics::calculate_theta2_theta3_theta4(double px, double py, dou
      * Set B = a2*s2 + a3s23
      *
      * (2)
-     * px = (a2*c2 + a3c23 + d5*s234 + d6*s234)*c1
-     *    = (A + d5*s234 + d6*s234)*c1
+     * px = (a2*c2 + a3c23 + (d5 + d6)*s234)*c1
+     *    = (A + (d5 + d6)*s234)*c1
      *
-     * py = (a2*c2 + a3c23 + d5*s234 + d6*s234)*s1
-     *    = (A + d5*s234 + d6*s234)*s1
+     * py = (a2*c2 + a3c23 - (d5 + d6)*s234)*s1
+     *    = (A + (d5 + d6)*s234)*s1
      * 
-     * px*c1 + py*s1 = (A + d5*s234 + d6*s234)*c1^2 + (A + d5*s234 + d6*s234)*s1^2
-     *               = A + d5*s234 + d6*s234
+     * px*c1 + py*s1 = (A + (d5 + d6)*s234)*c1^2 + (A + (d5 + d6)*s234)*s1^2
+     *               = A + (d5 + d6)*s234
      * 
-     * A = px*c1 + py*s1 - d5*s234 - d6*s234
-     *   = px*c1 + py*s1 - (d5 + d6)*s234
+     * A = px*c1 + py*s1 - (d5 + d6)*s234
      *
      * (3)
-     * pz = -(a2*s2 + a3s23) + d1 + d5*c234 + d6*c234
-     *    = -B + d1 + d5*c234 + d6*c234
+     * pz = -(a2*s2 + a3s23) + d1 + (d5 + d6)*c234
+     *    = -B + d1 + (d5 + d6)*c234
      *
      * B = d1 + (d5 + d6)*c234 - pz
      *
@@ -188,16 +242,18 @@ auto InverseKinematics::calculate_theta2_theta3_theta4(double px, double py, dou
      * A^2 + B^2 = a2^2 + a3^2 + 2a2*a3*(c2c23 + s2s23)
      *           = a2^2 + a3^2 + 2a2*a3*c3
      *
-     * c3 = ( A^2 + B^2 - a2^2 - a3^2 ) / 2a2*a3
+     * c3 = (A^2 + B^2 - a2^2 - a3^2) / 2a2*a3
      */
 
+     
     // First solution
     const auto& A = px*std::cos(deg_to_rad(theta1)) + py*std::sin(deg_to_rad(theta1)) - (link4 + gripper_max_length)*std::sin(deg_to_rad(theta234));
     const auto& B = link1 + (link4 + gripper_max_length)*std::cos(deg_to_rad(theta234)) - pz; 
     const auto& c3 = (std::pow(A, 2) + std::pow(B, 2) - std::pow(link2, 2) - std::pow(link3, 2))/(2*link2*link3);
     const auto& s3 = std::sqrt(1 - std::pow(c3, 2));
+
     const auto& theta3 = rad_to_deg(std::atan2(s3, c3));
-    const auto& theta3_prime = rad_to_deg(std::atan2(-s3, c3));
+    const auto& theta3_prime = rad_to_deg(std::atan2(nsimplify(-s3), c3));
 
     auto s1 = calculate_theta2_theta4(theta3, theta234, A, B);
     s1.theta_value_map[3] = theta3;
@@ -211,6 +267,11 @@ auto InverseKinematics::calculate_theta2_theta3_theta4(double px, double py, dou
 
 auto InverseKinematics::calculate_theta2_theta4(double theta3, double theta234, double A, double B) -> Solution {
     /* Θ2
+     * (1)
+     * Set C = a2 + a3*c3
+     * Set D = a3s3
+
+     * (2)
      * A = a2*c2 + a3c23 
      *   = a2*c2 + a3(c2c3 - s2s3) 
      *   = (a2 + a3c3)*c2 - (a3s3)s2 
@@ -221,21 +282,19 @@ auto InverseKinematics::calculate_theta2_theta4(double theta3, double theta234, 
      *   = (a2 + a3c3)*s2 + (a3s3)c2 
      *   = C*s2 + D*c2                      (2)
      * 
-     * where
-     * C = a2 + a3*c3
-     * D = a3s3
-     * 
-     * and
+     * (3)
      * r = √(C^2 + D^2)
      * C = r*cos(γ)
      * D = r*sin(γ)
      * γ = atan2(D, C)
      * 
+     * (4)
      * then substitude C and D into equations (1) and (2)
      * A/r = cγ*c2 - sγ*s2 = c(γ + Θ2)
      * B/r = cγ*s2 + sγ*c2 = s(γ + Θ2)
      * γ + Θ2 = atan2(B/r, A/r) = atan2(B, A)
      * 
+     * (5)
      * Θ2 = atan2(B, A) - γ = atan2(B, A) - atan2(D, C)
      */
     const auto C = link2 + link3*std::cos(deg_to_rad(theta3)); 

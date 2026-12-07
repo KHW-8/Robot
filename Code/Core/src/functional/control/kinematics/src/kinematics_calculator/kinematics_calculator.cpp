@@ -5,19 +5,25 @@
 //// Kinematics
 #include "forward_kinematics.h"
 #include "inverse_kinematics.h"
-//// Interfaces
-//// Global
 #include "kinematics.h"
 #include "kinematics_msgs/srv/pose.hpp"
-#include "math.h"
+#include "part.h"
+//// Hardware
+#include "bus_servo.h"
 #include "peripheral_msgs/msg/bus_servo.hpp"
+//// Global
+#include "math.h"
+#include "peripheral_msgs/srv/bus_servo_request.hpp"
 #include "utility.hpp"
 
 /* Eigen */
+#include <chrono>
 #include <eigen3/Eigen/src/Core/Matrix.h>
 
 /* ROS */
+#include <exception>
 #include <rclcpp/executors.hpp>
+#include <rclcpp/executors/multi_threaded_executor.hpp>
 #include <rclcpp/logger.hpp>
 #include <rclcpp/logging.hpp>
 #include <std_srvs/srv/trigger.hpp>
@@ -34,6 +40,7 @@
 #include <symengine/matrix.h>
 #include <symengine/real_double.h>
 #include <symengine/symbol.h>
+#include <vector>
 
 ///////////////////////////////
 
@@ -59,18 +66,118 @@ KinematicsCalculator::KinematicsCalculator()
     initialize();
 }
 
-auto KinematicsCalculator::receive_pose(std::shared_ptr<kinematics_msgs::srv::Pose::Request> request, 
-                                        std::shared_ptr<kinematics_msgs::srv::Pose::Response> response) -> void
+auto KinematicsCalculator::calculate_pose(std::shared_ptr<kinematics_msgs::srv::Pose::Request> request, 
+                                          std::shared_ptr<kinematics_msgs::srv::Pose::Response> response) -> void 
 {
-    auto solutions = InverseKinematics::calculate(
-        Eigen::Vector3d{
-            request->pose.position.x,
-            request->pose.position.y,
-            request->pose.position.z,
-        },
-        request->pitch,
-        this->theta_interval_map
-    );
+    RCLCPP_INFO(this->get_logger(), "Received request.");
+
+    auto servos = read_bus_servo_angles();
+    if (servos.empty()) {
+        RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: Faild to read servo angles.", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__
+        );
+
+        return;
+    }
+
+    SymEngine::DenseMatrix T;
+
+    switch (static_cast<Part>(request->part)) {
+    case Part::WRIST: T = this->wrist_kinematics_equation; break;
+    case Part::END_EFFECTOR: T = this->end_effector_kinematics_equation; break;
+    default: break;
+    }
+
+    auto theta1 = 0.0;
+    auto theta2 = 0.0;
+    auto theta3 = 0.0;
+    auto theta4 = 0.0;
+    auto theta5 = 0.0;
+
+    try {
+        theta1 = servo_angle_to_theta(6, servos.at(5).angle).second;
+        theta2 = servo_angle_to_theta(5, servos.at(4).angle).second;
+        theta3 = servo_angle_to_theta(4, servos.at(3).angle).second;
+        theta4 = servo_angle_to_theta(3, servos.at(2).angle).second;
+        theta5 = servo_angle_to_theta(2, servos.at(1).angle).second;
+    } catch (const std::exception& e) {
+        RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: %s", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__, 
+            e.what()
+        );
+
+        response->success = false;
+
+        return;
+    }
+
+    substitute(T, SymEngine::symbol("α1"), SymEngine::real_double(alpha1));
+    substitute(T, SymEngine::symbol("α4"), SymEngine::real_double(alpha4));
+    substitute(T, SymEngine::symbol("a2"), SymEngine::real_double(link2));
+    substitute(T, SymEngine::symbol("a3"), SymEngine::real_double(link3));
+    substitute(T, SymEngine::symbol("d1"), SymEngine::real_double(link1));
+    substitute(T, SymEngine::symbol("d5"), SymEngine::real_double(link4));
+    substitute(T, SymEngine::symbol("d6"), SymEngine::real_double(gripper_max_length));
+    substitute(T, SymEngine::symbol("Θ1"), SymEngine::real_double(deg_to_rad(theta1)));
+    substitute(T, SymEngine::symbol("Θ2"), SymEngine::real_double(deg_to_rad(theta2)));
+    substitute(T, SymEngine::symbol("Θ3"), SymEngine::real_double(deg_to_rad(theta3)));
+    substitute(T, SymEngine::symbol("Θ4"), SymEngine::real_double(deg_to_rad(theta4)));
+    substitute(T, SymEngine::symbol("Θ5"), SymEngine::real_double(deg_to_rad(theta5)));
+
+    try {
+        for (size_t i = 0; i < T.nrows(); i++) {
+            for (size_t j = 0; j < T.ncols(); j++) 
+                response->pose.emplace_back(get_value(T.get(i, j)));
+        }
+    } catch (const std::exception& e) {
+         RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: %s", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__, 
+            e.what()
+        );
+
+
+        response->success = false;
+
+        return;
+    }
+
+    
+
+    response->success = true;
+}
+
+
+auto KinematicsCalculator::calculate_angles(std::shared_ptr<kinematics_msgs::srv::Angles::Request> request, 
+                                            std::shared_ptr<kinematics_msgs::srv::Angles::Response> response) -> void
+{
+    std::vector<Solution> solutions;
+
+    switch (static_cast<Part>(request->part)) {
+    case Part::END_EFFECTOR: {
+        solutions = InverseKinematics::calculate(
+            Eigen::Vector3d{
+                request->pose.position.x,
+                request->pose.position.y,
+                request->pose.position.z,
+            },
+            request->pitch,
+            this->theta_interval_map
+        );
+    } break;
+    default: break;
+    }
 
     if (solutions.empty()) {
         RCLCPP_INFO(rclcpp::get_logger(""), "No solutions.");
@@ -79,7 +186,6 @@ auto KinematicsCalculator::receive_pose(std::shared_ptr<kinematics_msgs::srv::Po
         return;
     }
 
-    print_solutions(solutions);
 
     auto solution = solutions.begin();
 
@@ -197,10 +303,10 @@ auto KinematicsCalculator::theta_id_to_servo_id(uint8_t theta_id) -> std::pair<b
 }
 
 
-auto KinematicsCalculator::calculate(KinematicsType type) -> void {
+auto KinematicsCalculator::test(KinematicsType type) -> void {
     switch (type) {
     case KinematicsType::FORWARD: {
-        auto T = this->forward_kinematics_equation;
+        auto T = this->wrist_kinematics_equation;
 
         const auto& theta1 = servo_angle_to_theta(6, 120).second;
         const auto& theta2 = servo_angle_to_theta(5, 140).second;
@@ -225,20 +331,16 @@ auto KinematicsCalculator::calculate(KinematicsType type) -> void {
         substitute(T, SymEngine::symbol("Θ5"), SymEngine::real_double(deg_to_rad(theta5)));
 
         RCLCPP_INFO(this->get_logger(), "%f, %f, %f, %f, %f", theta1, theta2, theta3, theta4, theta5);
-        std::cout << T << std::endl;
-
         
         auto res = to_eigen_matrix(T);
         if (res.first) {
-            auto rpy = rotation_matrix_to_rpy(res.second.topLeftCorner<3, 3>());
-            std::cout << rpy << std::endl;
+            // auto rpy = rotation_matrix_to_rpy(res.second.topLeftCorner<3, 3>());
         }
 
         auto solutions = InverseKinematics::calculate(T, this->theta_interval_map);
 
         print_solutions(solutions);
-        RCLCPP_INFO(rclcpp::get_logger(""), "===================");
-
+        // RCLCPP_INFO(rclcpp::get_logger(""), "===================");
     } break;
     case KinematicsType::INVERSE: {
         auto solutions = InverseKinematics::calculate(
@@ -255,34 +357,63 @@ auto KinematicsCalculator::calculate(KinematicsType type) -> void {
 }
 
 
-auto KinematicsCalculator::generate_forward_kinematics_equation() -> void {
-    this->transformation_operators = ForwardKinematics::generate_transformation_operators({
+auto KinematicsCalculator::generate_kinematics_equations() -> void {
+    auto transformation_operators = ForwardKinematics::generate_transformation_operators({
         DHParameter(SymEngine::integer(0),          SymEngine::integer(0),          SymEngine::symbol("d1"),    SymEngine::symbol("Θ1")),
         DHParameter(SymEngine::symbol("α1"),     SymEngine::integer(0),          SymEngine::integer(0),         SymEngine::symbol("Θ2")),
         DHParameter(SymEngine::integer(0),          SymEngine::symbol("a2"),     SymEngine::integer(0),         SymEngine::symbol("Θ3")),
         DHParameter(SymEngine::integer(0),          SymEngine::symbol("a3"),     SymEngine::integer(0),         SymEngine::symbol("Θ4")),
         DHParameter(SymEngine::symbol("α4"),     SymEngine::integer(0),          SymEngine::symbol("d5"),    SymEngine::symbol("Θ5")),
-        DHParameter(SymEngine::integer(0),          SymEngine::integer(0),          SymEngine::symbol("d6"),    SymEngine::integer(0)),
     });
 
-    this->forward_kinematics_equation = ForwardKinematics::generate_equation(this->transformation_operators);
+    this->wrist_kinematics_equation = ForwardKinematics::generate_equation(transformation_operators);
+
+    transformation_operators = ForwardKinematics::generate_transformation_operators({
+        DHParameter(SymEngine::integer(0),          SymEngine::integer(0),          SymEngine::symbol("d1"),    SymEngine::symbol("Θ1")),
+        DHParameter(SymEngine::symbol("α1"),     SymEngine::integer(0),          SymEngine::integer(0),         SymEngine::symbol("Θ2")),
+        DHParameter(SymEngine::integer(0),          SymEngine::symbol("a2"),     SymEngine::integer(0),         SymEngine::symbol("Θ3")),
+        DHParameter(SymEngine::integer(0),          SymEngine::symbol("a3"),     SymEngine::integer(0),         SymEngine::symbol("Θ4")),
+        DHParameter(SymEngine::symbol("α4"),     SymEngine::integer(0),          SymEngine::symbol("d5"),    SymEngine::symbol("Θ5")),
+        DHParameter(SymEngine::integer(0),          SymEngine::integer(0),          SymEngine::symbol("d6"),    SymEngine::integer(0))
+    });
+
+
+    this->end_effector_kinematics_equation = ForwardKinematics::generate_equation(transformation_operators);
 }
 
 
 auto KinematicsCalculator::initialize() -> void {
     initialize_servo_angle_relation_map();
+    initialize_servo_modlue();
 
-    generate_forward_kinematics_equation();
+    generate_kinematics_equations();
 
-    this->srv_pose = this->create_service<kinematics_msgs::srv::Pose>(
-        "~/pose", 
+    // Create callback groups
+    this->srv_pose_cb_group = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+
+    // Create services
+    this->srv_angles = this->create_service<kinematics_msgs::srv::Angles>(
+        "~/angles", 
         std::bind(
-            &KinematicsCalculator::receive_pose, 
+            &KinematicsCalculator::calculate_angles, 
             this, 
             std::placeholders::_1,
             std::placeholders::_2
         )
     );
+
+    this->srv_pose = this->create_service<kinematics_msgs::srv::Pose>(
+        "~/pose", 
+        std::bind(
+            &KinematicsCalculator::calculate_pose, 
+            this, 
+            std::placeholders::_1,
+            std::placeholders::_2
+        ),
+        rclcpp::ServicesQoS(),
+        srv_pose_cb_group
+    );
+
 
     this->srv_ini = this->create_service<std_srvs::srv::Trigger>(
         "~/initialization_complete", 
@@ -292,6 +423,11 @@ auto KinematicsCalculator::initialize() -> void {
             std::placeholders::_1, 
             std::placeholders::_2)
     );
+}
+
+auto KinematicsCalculator::initialize_servo_modlue() -> void {
+    this->cli_servo = this->create_client<peripheral_msgs::srv::BusServoRequest>("bus_servo/request");
+    this->cli_servo->wait_for_service();
 }
 
 auto KinematicsCalculator::initialize_servo_angle_relation_map() -> void {
@@ -310,6 +446,45 @@ auto KinematicsCalculator::initialize_servo_angle_relation_map() -> void {
         { 4, {-30, 200} },
         { 5, {-120, 120} }
     };
+}
+
+auto KinematicsCalculator::read_bus_servo_angles() -> std::vector<peripheral_msgs::msg::BusServo> {
+    // Create request
+    auto request = std::make_shared< peripheral_msgs::srv::BusServoRequest::Request>();
+    request->cmd = static_cast<uint8_t>(BusServoCMD::READ_ANGLE);
+
+    for (int i = 1; i <= 6; i++) {
+        // Generate servo message
+        auto servo = peripheral_msgs::msg::BusServo();
+        servo.id = i;
+        
+        request->servos.emplace_back(servo);
+    }
+
+    // Send request
+    auto future = this->cli_servo->async_send_request(request);
+
+    // Wait for response
+    future.wait_for(std::chrono::seconds(10));
+
+    // Wait for response
+    if (future.wait_for(std::chrono::seconds(10)) !=  std::future_status::ready) {
+        RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__
+        );
+
+        return {};
+    }
+
+
+    // Get response
+    auto response = future.get();
+
+    return response->servos;
 }
 
 
@@ -339,8 +514,13 @@ auto KinematicsCalculator::print_solutions(const std::vector<Solution>& solution
 
 auto main(int argc, const char* argv[]) -> int {
     rclcpp::init(argc, argv);
+
     auto node = std::make_shared<KinematicsCalculator>();
-    rclcpp::spin(node);
+
+    rclcpp::executors::MultiThreadedExecutor executor;
+    executor.add_node(node);
+    executor.spin();
+
     rclcpp::shutdown();
 
     return 0;
