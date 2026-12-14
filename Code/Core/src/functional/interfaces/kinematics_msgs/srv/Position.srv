@@ -1,0 +1,4 @@
+---
+bool success
+geometry_msgs/Point position
+peripheral_msgs/BusServo servo1

@@ -3,12 +3,14 @@
 
 /* Core */
 #include "kinematics_msgs/srv/pose.hpp"
+#include "kinematics_msgs/srv/position.hpp"
 #include "math.h"
 #include "kinematics.h"
 #include "part.h"
 #include "peripheral_msgs/srv/camera_request.hpp"
 #include "peripheral_request.h"
 /* Eigen */
+#include <chrono>
 #include <cstdint>
 #include <eigen3/Eigen/src/Core/Matrix.h>
 #include <eigen3/Eigen/src/Core/util/Constants.h>
@@ -29,10 +31,15 @@
 #include <rclcpp/logger.hpp>
 #include <rclcpp/logging.hpp>
 #include "sensor_msgs/msg/camera_info.hpp"
+#include "sensor_msgs/msg/image.hpp"
 #include "std_msgs/msg/header.hpp"
 #include "std_srvs/srv/trigger.hpp"
 
 /* YAML-CPP */
+#include <rclcpp/qos.hpp>
+#include <rclcpp/service.hpp>
+#include <rclcpp/utilities.hpp>
+#include <thread>
 #include <yaml-cpp/node/node.h>
 #include <yaml-cpp/node/parse.h>
 #include <yaml-cpp/yaml.h>
@@ -48,7 +55,16 @@
 
 ///////////////////////////////
 
+//////////* Macros *//////////
+
+#define QUEUE_MAX_SIZE 5
+
+//////////////////////////////
+
+
 //////////* Global Variables *//////////
+
+std::thread::id main_thread_id;
 
 double perpendicular_distance_between_link4_and_camera_z_axes = 0.04;
 
@@ -61,10 +77,10 @@ Color::Color(const std::string& type) {
 }
 
 auto Color::to_type(const std::string& type) -> Color::Type {
-    if (type == "black")
-        return Type::BLACK;
-    else if (type == "blue")
+    if (type == "blue")
         return Type::BLUE;
+    else if (type == "green")
+        return Type::GREEN;
     else if (type == "red")
         return Type::RED;
 
@@ -72,10 +88,10 @@ auto Color::to_type(const std::string& type) -> Color::Type {
 }
 auto Color::to_string() -> std::string {
     switch (this->type) {
-    case Type::BLACK: return "black";
-    case Type::BLUE: return "blue";
-    case Type::RED: return "red";
-    default: return "";
+        case Type::BLUE: return "blue";
+        case Type::GREEN: return "green";
+        case Type::RED: return "red";
+        default: return "";
     }
 }
 
@@ -85,25 +101,92 @@ Vision::Vision()
     initialize();
 }
 
-auto Vision::initialization_complete([[maybe_unused]]const std::shared_ptr<std_srvs::srv::Trigger::Request> request, const std::shared_ptr<std_srvs::srv::Trigger::Response> response) -> void {
+auto Vision::initialization_complete([[maybe_unused]]const std_srvs::srv::Trigger::Request::SharedPtr request, const std_srvs::srv::Trigger::Response::SharedPtr response) -> void {
     response->success = true;
 }
+
+auto Vision::get_object_position([[maybe_unused]]const kinematics_msgs::srv::Position::Request::SharedPtr request, 
+                                 const kinematics_msgs::srv::Position::Response::SharedPtr response) -> void 
+{
+    get_extrinsic_params();
+
+    sensor_msgs::msg::Image msg;
+    sensor_msgs::msg::Image thresholded_frame_msg;
+    
+    while (rclcpp::ok()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        // Update extrinsic parameters
+        RCLCPP_INFO(this->get_logger(), "Finding object...");
+
+        try {
+            if (queue_bgr_msg.empty())
+                continue;
+
+            msg = queue_bgr_msg.front();
+        } catch (const std::exception& e) {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: %s", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__, 
+                e.what()
+            );
+
+            continue;
+        }
+
+        auto res = recognize_color(msg, Color(Color::RED));
+        if (res.first)  {
+            thresholded_frame_msg = res.second;
+            break;
+        }
+    }
+
+    auto _res = find_center_point(thresholded_frame_msg);
+    if (!_res.first) {
+        RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: Failed to find center point.", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__
+        );
+
+        return;
+    }
+
+    auto P = _res.second;
+    response->position.x = P.x();
+    response->position.y = P.y();
+    response->position.z = P.z();
+    response->success = true;
+}
+
 
 
 auto Vision::receive_bgr_frame(const sensor_msgs::msg::Image& msg) -> void {
     auto cv_image = cv_bridge::toCvCopy(msg, "bgr8");
     auto bgr_frame = cv_image->image;
 
-    recognize_color(msg, Color(Color::RED));
+    if (queue_bgr_msg.size() >= QUEUE_MAX_SIZE)
+        queue_bgr_msg.pop();
 
-    // cv::imshow("BGR", bgr_frame);
-    // cv::waitKey(1);
+    queue_bgr_msg.push(msg);
+
+    cv::imshow("BGR", bgr_frame);
+    cv::waitKey(1);
 }
 
 auto Vision::receive_depth_frame(const sensor_msgs::msg::Image& msg) -> void {
     auto cv_image = cv_bridge::toCvCopy(msg, "8UC1");
     auto depth_frame = cv_image->image;
 
+    if (queue_depth_msg.size() >= QUEUE_MAX_SIZE)
+        queue_depth_msg.pop();
+
+    queue_depth_msg.push(msg);
+    
     // cv::imshow("Depth", depth_frame);
     // cv::waitKey(1);
 }
@@ -111,6 +194,11 @@ auto Vision::receive_depth_frame(const sensor_msgs::msg::Image& msg) -> void {
 auto Vision::receive_infrared_frame(const sensor_msgs::msg::Image& msg) -> void {
     auto cv_image = cv_bridge::toCvCopy(msg, "16UC1");
     auto infrared_frame = cv_image->image;
+
+    if (queue_infrared_msg.size() >= QUEUE_MAX_SIZE)
+        queue_infrared_msg.pop();
+
+    queue_infrared_msg.push(msg);
 
     // cv::imshow("Infrared", infrared_frame);
     // cv::waitKey(1);
@@ -169,6 +257,17 @@ auto Vision::initialize() -> void {
     get_intrinsic_params();
     get_extrinsic_params();
 
+    // Callback group
+    this->cli_object_pos_cb_group = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+
+    // Create Services
+    this->srv_object_pos = this->create_service<kinematics_msgs::srv::Position>(
+        "~/object/position",
+        std::bind(&Vision::get_object_position, this, std::placeholders::_1, std::placeholders::_2),
+        rclcpp::ServicesQoS(),
+        this->cli_object_pos_cb_group
+    );
+
     // Complete initialization and notify all other nodes
     this->srv_init = this->create_service<std_srvs::srv::Trigger>(
         "~/initialization_complete", 
@@ -178,6 +277,7 @@ auto Vision::initialize() -> void {
 
 // Create subscriptions
 auto Vision::initialize_camera_module() -> void {
+    // Subscriptions
     this->sub_bgr_frame = this->create_subscription<sensor_msgs::msg::Image>(
         "/camera/frame/bgr", 
         1, 
@@ -233,18 +333,29 @@ auto Vision::get_wrist_pose() -> Eigen::Matrix4d {
 
     auto future = this->cli_kinematics_calculator->async_send_request(request);
 
-    RCLCPP_INFO(this->get_logger(), "Sent request.");
+    // Wait for response
+    if (std::this_thread::get_id() == main_thread_id) {
+         if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS)  {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
+        }
+    } else {
+        if (future.wait_for(std::chrono::seconds(10)) !=  std::future_status::ready) {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
 
-    if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS)  {
-        RCLCPP_ERROR(
-            rclcpp::get_logger(""), 
-            "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
-            __FILE__, 
-            __FUNCTION__,
-            __LINE__
-        );
-
-        return {};
+            return {};
+        }
     }
 
     auto response = future.get();
@@ -304,6 +415,8 @@ auto Vision::get_extrinsic_params() -> void {
 
     // Get the camera frame with repect to base frame
     this->T = invert_transformation_matrix(T);
+
+    std::cout << wrist_pose << std::endl;
 }
 
 auto Vision::get_intrinsic_params() -> void {
@@ -312,16 +425,28 @@ auto Vision::get_intrinsic_params() -> void {
 
     auto future = this->cli_camera_request->async_send_request(request);
 
-    if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS) {
-        RCLCPP_ERROR(
-            rclcpp::get_logger(""), 
-            "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
-            __FILE__, 
-            __FUNCTION__,
-            __LINE__
-        );
+    if (std::this_thread::get_id() == main_thread_id) {
+         if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS)  {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
+        }
+    } else {
+        if (future.wait_for(std::chrono::seconds(10)) !=  std::future_status::ready) {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
 
-        return;
+            return;
+        }
     }
 
     auto response = future.get();
@@ -348,13 +473,28 @@ auto Vision::get_intrinsic_params() -> void {
 
 
 auto Vision::recognize_color(const sensor_msgs::msg::Image& msg, 
-                             Color color)-> void {
+                             Color color)-> std::pair<bool, sensor_msgs::msg::Image>
+{
     // Get BGR frame
-    auto cv_image = cv_bridge::toCvCopy(msg, "bgr8");
+    cv_bridge::CvImagePtr cv_image;
+    try {
+        cv_image = cv_bridge::toCvCopy(msg, "bgr8");
+    } catch (const std::exception& e) {
+        RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: %s", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__, 
+            e.what()
+        );
+
+        return { false, sensor_msgs::msg::Image() };
+    }
     auto bgr_frame = cv_image->image;
 
     if (bgr_frame.empty())
-        return;
+        return { false, sensor_msgs::msg::Image() };
 
     // Reduce BGR noise
     cv::Mat blured_bgr_frame;
@@ -374,65 +514,85 @@ auto Vision::recognize_color(const sensor_msgs::msg::Image& msg,
     std::vector<std::vector<cv::Point> > contours;
     cv::findContours(thresholded_frame, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
 
-    if (!contours.empty()) {
-        auto max_it = std::max_element(contours.begin(), contours.end(), 
-        [](const std::vector<cv::Point>& a, const std::vector<cv::Point>& b) {
-            return cv::contourArea(a) < cv::contourArea(b);
-        });
+    if (contours.empty())
+        return { false, sensor_msgs::msg::Image() };
 
-        if (max_it != contours.end()) {
-            auto area = std::abs(cv::contourArea(*max_it));
-            if (area >= 1000) {
-                RCLCPP_INFO(rclcpp::get_logger(""), "Detected %s", color.to_string().c_str());
+    auto max_it = std::max_element(contours.begin(), contours.end(), 
+    [](const std::vector<cv::Point>& a, const std::vector<cv::Point>& b) {
+        return cv::contourArea(a) < cv::contourArea(b);
+    });
 
-                auto msg = cv_bridge::CvImage(
-                    std_msgs::msg::Header(), 
-                    sensor_msgs::image_encodings::MONO8,
-                    thresholded_frame
-                ).toImageMsg();
+    if (max_it == contours.end()) 
+        return { false, sensor_msgs::msg::Image() };
 
-                find_center_point(*msg);
-            }
-        }
-    }
+    auto area = std::abs(cv::contourArea(*max_it));
+    if (area < 1000) 
+        return { false, sensor_msgs::msg::Image() };
 
-    cv::imshow("BGR", bgr_frame);
-    cv::imshow("Thresholding", thresholded_frame);
-    cv::waitKey(1);
+    RCLCPP_INFO(rclcpp::get_logger(""), "Detected %s", color.to_string().c_str());
+
+    auto thresholded_frame_msg = cv_bridge::CvImage(
+        std_msgs::msg::Header(), 
+        sensor_msgs::image_encodings::MONO8,
+        thresholded_frame
+    ).toImageMsg();
+
+    return { true, *thresholded_frame_msg };
 }
 
 
-auto Vision::find_center_point(const sensor_msgs::msg::Image& msg) -> void {
-    auto cv_image = cv_bridge::toCvCopy(msg, "mono8");
+auto Vision::find_center_point(const sensor_msgs::msg::Image& msg) -> std::pair<bool, Eigen::Vector3d> {
+    cv_bridge::CvImagePtr cv_image;
+    try {
+        cv_image = cv_bridge::toCvCopy(msg, "mono8");
+    } catch (const std::exception& e) {
+        RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: %s", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__, 
+            e.what()
+        );
+
+        return { false, Eigen::Vector3d{} };
+    }
     auto gray_frame = cv_image->image;
 
     if (gray_frame.empty())
-        return;
+        return { false, Eigen::Vector3d{} };
 
     // Find color contours
     std::vector<std::vector<cv::Point> > contours;
     cv::findContours(gray_frame, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
 
-    if (!contours.empty()) {
-        auto max_it = std::max_element(contours.begin(), contours.end(), 
-        [](const std::vector<cv::Point>& a, const std::vector<cv::Point>& b) {
-            return cv::contourArea(a) < cv::contourArea(b);
-        });
+    if (contours.empty()) 
+        return { false, Eigen::Vector3d{} };
 
-        if (max_it != contours.end()) {
-            auto rect = cv::minAreaRect(*max_it);
-            RCLCPP_INFO(rclcpp::get_logger(""), "Center: (%f, %f)", rect.center.x, rect.center.y);
-            RCLCPP_INFO(rclcpp::get_logger(""), "Angle: %f", rect.angle);
+    auto max_it = std::max_element(contours.begin(), contours.end(), 
+    [](const std::vector<cv::Point>& a, const std::vector<cv::Point>& b) {
+        return cv::contourArea(a) < cv::contourArea(b);
+    });
 
-            auto P = pixels_to_world_coordinate({ rect.center.x, rect.center.y });
 
-            RCLCPP_INFO(rclcpp::get_logger(""), "Wolrd Coordinate: (%f, %f, %f)", P.x(), P.y(), P.z());
-        }
-    }
+    if (max_it == contours.end()) 
+        return { false, Eigen::Vector3d{} };
+
+    auto rect = cv::minAreaRect(*max_it);
+    RCLCPP_INFO(rclcpp::get_logger(""), "Center: (%f, %f)", rect.center.x, rect.center.y);
+    RCLCPP_INFO(rclcpp::get_logger(""), "Angle: %f", rect.angle);
+
+    auto P = pixels_to_world_coordinate({ rect.center.x, rect.center.y });
+
+    RCLCPP_INFO(rclcpp::get_logger(""), "Wolrd Coordinate: (%f, %f, %f)", P.x(), P.y(), P.z());
+
+    return { true, P };
 }
 
 
 auto main(int argc, char** argv) -> int {
+    main_thread_id = std::this_thread::get_id();
+
     rclcpp::init(argc, argv);
 
     auto node = std::make_shared<Vision>();

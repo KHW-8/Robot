@@ -5,7 +5,6 @@
 //// Kinematics
 #include "forward_kinematics.h"
 #include "inverse_kinematics.h"
-#include "kinematics.h"
 #include "kinematics_msgs/srv/pose.hpp"
 #include "part.h"
 //// Hardware
@@ -40,11 +39,14 @@
 #include <symengine/matrix.h>
 #include <symengine/real_double.h>
 #include <symengine/symbol.h>
+#include <thread>
 #include <vector>
 
 ///////////////////////////////
 
 //////////* Global Variables *//////////
+
+std::thread::id main_thread_id;
 
 auto alpha1 = deg_to_rad(-90);
 auto alpha4 = deg_to_rad(90);
@@ -69,8 +71,6 @@ KinematicsCalculator::KinematicsCalculator()
 auto KinematicsCalculator::calculate_pose(std::shared_ptr<kinematics_msgs::srv::Pose::Request> request, 
                                           std::shared_ptr<kinematics_msgs::srv::Pose::Response> response) -> void 
 {
-    RCLCPP_INFO(this->get_logger(), "Received request.");
-
     auto servos = read_bus_servo_angles();
     if (servos.empty()) {
         RCLCPP_ERROR(
@@ -83,6 +83,9 @@ auto KinematicsCalculator::calculate_pose(std::shared_ptr<kinematics_msgs::srv::
 
         return;
     }
+
+    for (auto servo : servos)
+        RCLCPP_INFO(this->get_logger(), "Servo%d Angle: %d", servo.id, servo.angle);
 
     SymEngine::DenseMatrix T;
 
@@ -162,23 +165,62 @@ auto KinematicsCalculator::calculate_pose(std::shared_ptr<kinematics_msgs::srv::
 auto KinematicsCalculator::calculate_angles(std::shared_ptr<kinematics_msgs::srv::Angles::Request> request, 
                                             std::shared_ptr<kinematics_msgs::srv::Angles::Response> response) -> void
 {
-    std::vector<Solution> solutions;
-
-    switch (static_cast<Part>(request->part)) {
-    case Part::END_EFFECTOR: {
-        solutions = InverseKinematics::calculate(
-            Eigen::Vector3d{
-                request->pose.position.x,
-                request->pose.position.y,
-                request->pose.position.z,
-            },
-            request->pitch,
-            this->theta_interval_map
+    // Check pitch range
+    if (request->pitch_range.empty()) {
+        RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: Pitch range is empty.", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__
         );
-    } break;
-    default: break;
+
+        return;
     }
 
+    double pitch_left_boundary = 0;
+    double pitch_right_boundary = 0;
+    try  {
+        pitch_left_boundary = request->pitch_range.at(0);
+        pitch_right_boundary = request->pitch_range.at(1);
+    } catch (const std::exception& e) {
+        RCLCPP_ERROR(
+            rclcpp::get_logger(""), 
+            "File: %s, Function: %s, Line: %d, Error: %s", 
+            __FILE__, 
+            __FUNCTION__,
+            __LINE__,
+            e.what()
+        );
+        
+        return;
+    }
+    
+    // Calculate servo angles
+    std::vector<Solution> solutions;
+
+    for (int i = 0; i < int(pitch_right_boundary - pitch_left_boundary); i++) {
+        switch (static_cast<Part>(request->part)) {
+            case Part::END_EFFECTOR: {
+                solutions = InverseKinematics::calculate(
+                    Eigen::Vector3d{
+                        request->pose.position.x,
+                        request->pose.position.y,
+                        request->pose.position.z,
+                    },
+                    pitch_left_boundary + i,
+                    this->theta_interval_map
+                );
+
+                RCLCPP_INFO(this->get_logger(), "Round: %d, Solution count: %ld", i, solutions.size());
+            } break;
+            default: break;
+        }
+
+        if (!solutions.empty())
+            break;
+    }
+  
     if (solutions.empty()) {
         RCLCPP_INFO(rclcpp::get_logger(""), "No solutions.");
 
@@ -465,19 +507,53 @@ auto KinematicsCalculator::read_bus_servo_angles() -> std::vector<peripheral_msg
     auto future = this->cli_servo->async_send_request(request);
 
     // Wait for response
-    future.wait_for(std::chrono::seconds(10));
+    if (std::this_thread::get_id() == main_thread_id) {
+         if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS)  {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
+        }
+    } else {
+        if (future.wait_for(std::chrono::seconds(10)) !=  std::future_status::ready) {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
+
+            return {};
+        }
+    }
 
     // Wait for response
-    if (future.wait_for(std::chrono::seconds(10)) !=  std::future_status::ready) {
-        RCLCPP_ERROR(
-            rclcpp::get_logger(""), 
-            "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
-            __FILE__, 
-            __FUNCTION__,
-            __LINE__
-        );
+    if (std::this_thread::get_id() == main_thread_id) {
+         if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS)  {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
+        }
+    } else {
+        if (future.wait_for(std::chrono::seconds(10)) !=  std::future_status::ready) {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
 
-        return {};
+            return {};
+        }
     }
 
 
@@ -513,6 +589,8 @@ auto KinematicsCalculator::print_solutions(const std::vector<Solution>& solution
 }
 
 auto main(int argc, const char* argv[]) -> int {
+    main_thread_id = std::this_thread::get_id();
+
     rclcpp::init(argc, argv);
 
     auto node = std::make_shared<KinematicsCalculator>();

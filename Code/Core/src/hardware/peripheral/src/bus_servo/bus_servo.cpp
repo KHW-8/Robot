@@ -26,6 +26,7 @@
 #include <functional>
 #include <memory>
 #include <rclcpp/qos.hpp>
+#include <thread>
 #include <vector>
 
 ///////////////////////////////
@@ -40,6 +41,8 @@
 
 ////////////////////* Global Variables *////////////////////
 
+std::thread::id main_thread_id;
+
 ////////////////////////////////////////////////////////////
 
 
@@ -52,18 +55,7 @@ BusServo::BusServo()
 }
 
 void BusServo::initialize() {
-    // Create callback group
-    this->cli_board_controller_cb_group = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-
-    // Waiting for board controller node to start
-    this->cli_board_controller_ready = this->create_client<std_srvs::srv::Trigger>("/board_controller/initialization_complete");
-    this->cli_board_controller_ready->wait_for_service();
-
-    this->cli_board_controller = this->create_client<board_msgs::srv::Packet>(
-        "/board_controller/packet",
-        rclcpp::ServicesQoS(),
-        this->cli_board_controller_cb_group
-    );
+    initialize_board_controller_module();
 
     // Create request service
     this->srv_request = this->create_service<peripheral_msgs::srv::BusServoRequest>(
@@ -75,6 +67,21 @@ void BusServo::initialize() {
     this->srv_ini = this->create_service<std_srvs::srv::Trigger>(
         "~/initialization_complete", 
         std::bind(&BusServo::initialization_complete, this, std::placeholders::_1, std::placeholders::_2)
+    );
+}
+
+auto BusServo::initialize_board_controller_module() -> void {
+    // Create callback group
+    this->cli_board_controller_cb_group = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+
+    // Waiting for board controller node to start
+    this->cli_board_controller_ready = this->create_client<std_srvs::srv::Trigger>("/board_controller/initialization_complete");
+    this->cli_board_controller_ready->wait_for_service();
+
+    this->cli_board_controller = this->create_client<board_msgs::srv::Packet>(
+        "/board_controller/packet",
+        rclcpp::ServicesQoS(),
+        this->cli_board_controller_cb_group
     );
 }
 
@@ -145,9 +152,24 @@ auto BusServo::handle_packet(const std::vector<uint8_t>& packet) -> std::vector<
 
 auto BusServo::read_pos(const std::vector<peripheral_msgs::msg::BusServo::_id_type>& servo_ids) -> std::vector<peripheral_msgs::msg::BusServo> {
     // Print information
-    for (const auto& id : servo_ids) 
-        RCLCPP_INFO(rclcpp::get_logger(""), "Servo Id: %d", id);
+    std::stringstream stream;
+    stream << "Read servos' angle: ";
+    for (auto it = servo_ids.begin(); it != servo_ids.end(); it++) 
+        stream << (int)*it << ((it != servo_ids.end() - 1) ? ", " : "");
+    RCLCPP_INFO(rclcpp::get_logger(""), "%s", stream.str().c_str());
 
+    std::vector<peripheral_msgs::msg::BusServo> servos;
+    for (const auto& id : servo_ids) {
+        peripheral_msgs::msg::BusServo servo;
+        servo.id = id;
+        servo.angle = servo_angles[id];
+
+        servos.emplace_back(servo);
+    }
+
+    return servos;
+
+    /*
     // Create a request
     auto request = std::make_shared<board_msgs::srv::Packet::Request>();
     // Transfer only flag
@@ -167,20 +189,34 @@ auto BusServo::read_pos(const std::vector<peripheral_msgs::msg::BusServo::_id_ty
     auto future = this->cli_board_controller->async_send_request(request);
 
     // Wait for response
-    if (future.wait_for(std::chrono::seconds(10)) !=  std::future_status::ready) {
-        RCLCPP_ERROR(
-            rclcpp::get_logger(""), 
-            "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
-            __FILE__, 
-            __FUNCTION__,
-            __LINE__
-        );
+    if (std::this_thread::get_id() == main_thread_id) {
+         if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS)  {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
+        }
+    } else {
+        if (future.wait_for(std::chrono::seconds(10)) !=  std::future_status::ready) {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
 
-        return {};
+            return {};
+        }
     }
 
     auto response = future.get();
+    
     return handle_packet(response->data);
+    */
 }
 
 auto BusServo::set_pos(const std::vector<peripheral_msgs::msg::BusServo>& servos) -> void {
@@ -216,6 +252,8 @@ auto BusServo::set_pos(const std::vector<peripheral_msgs::msg::BusServo>& servos
         // Duration
         request->data.insert(request->data.end(), duration.begin(), duration.end()); 
 
+        // Record angles
+        this->servo_angles[servo.id] = servo.angle;
     }
 
     // Send request
@@ -249,6 +287,8 @@ auto BusServo::handle_request(const peripheral_msgs::srv::BusServoRequest::Reque
 
 
 int main(int argc, char** argv) {
+    main_thread_id = std::this_thread::get_id();
+
     rclcpp::init(argc, argv);
 
     auto node = std::make_shared<BusServo>();

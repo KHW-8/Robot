@@ -6,18 +6,22 @@
 /* Core */
 #include "peripheral_msgs/srv/camera_request.hpp"
 #include "kinematics_msgs/srv/pose.hpp"
+#include "kinematics_msgs/srv/position.hpp"
 
 /* Eigen */
 #include <eigen3/Eigen/Dense>
 #include <eigen3/Eigen/src/Core/Matrix.h>
 
 /* ROS */
+#include <queue>
+#include <rclcpp/callback_group.hpp>
 #include <rclcpp/client.hpp>
 #include <rclcpp/node.hpp>
 #include <rclcpp/publisher.hpp>
 #include <rclcpp/service.hpp>
 #include <rclcpp/subscription.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include "sensor_msgs/msg/image.hpp"
 #include "std_srvs/srv/trigger.hpp"
 
 /* OpenCV */
@@ -42,7 +46,7 @@ public:
     enum Type {
         NONE,
         BLUE,
-        BLACK,
+        GREEN,
         RED,
     };
 
@@ -65,7 +69,9 @@ public:
 
 private:
     // Callback
-    auto initialization_complete([[maybe_unused]]const std::shared_ptr<std_srvs::srv::Trigger::Request> request, const std::shared_ptr<std_srvs::srv::Trigger::Response> response) -> void;
+    auto initialization_complete([[maybe_unused]]const std_srvs::srv::Trigger::Request::SharedPtr request, const std_srvs::srv::Trigger::Response::SharedPtr response) -> void;
+
+    auto get_object_position([[maybe_unused]]const kinematics_msgs::srv::Position::Request::SharedPtr request, const kinematics_msgs::srv::Position::Response::SharedPtr response) -> void;
 
     auto receive_bgr_frame(const sensor_msgs::msg::Image& msg) -> void;
     auto receive_depth_frame(const sensor_msgs::msg::Image& msg) -> void;
@@ -88,16 +94,25 @@ private:
     auto get_intrinsic_params() -> void;
 
     // Recognition
-    auto recognize_color(const sensor_msgs::msg::Image& msg, Color color) -> void;
-    auto find_center_point(const sensor_msgs::msg::Image& msg) -> void;
+    auto recognize_color(const sensor_msgs::msg::Image& msg, Color color) -> std::pair<bool, sensor_msgs::msg::Image>;
+    auto find_center_point(const sensor_msgs::msg::Image& msg) -> std::pair<bool, Eigen::Vector3d>;
 
 private:
+    // Callback group
+    rclcpp::CallbackGroup::SharedPtr cli_object_pos_cb_group;
+
     // Config
     YAML::Node color;
     YAML::Node calibration;
 
+    // Matrix
     Eigen::Matrix3d K;
     Eigen::Matrix4d T;
+
+    // Message Queue
+    std::queue<sensor_msgs::msg::Image> queue_bgr_msg;
+    std::queue<sensor_msgs::msg::Image> queue_infrared_msg;
+    std::queue<sensor_msgs::msg::Image> queue_depth_msg;
 
     // Client
     rclcpp::Client<kinematics_msgs::srv::Pose>::SharedPtr cli_kinematics_calculator;
@@ -110,6 +125,7 @@ private:
 
     // Service
     rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr srv_init;
+    rclcpp::Service<kinematics_msgs::srv::Position>::SharedPtr srv_object_pos;
 };
 
 ///////////////////////////////

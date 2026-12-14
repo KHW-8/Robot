@@ -47,7 +47,8 @@ private:
     auto handle_packet(const std::vector<uint8_t>& packet) -> std::vector<peripheral_msgs::msg::BusServo>;
 
     // Initialization
-    void initialize();
+    auto initialize() -> void;
+    auto initialize_board_controller_module() -> void;
 
 private:
     // Callback group
@@ -60,6 +61,8 @@ private:
     // Service
     rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr srv_ini;
     rclcpp::Service<peripheral_msgs::srv::BusServoRequest>::SharedPtr srv_request;
+
+    std::map<uint8_t, uint8_t> servo_angles;
 };
 
 /////////////////////////////////////////////////////

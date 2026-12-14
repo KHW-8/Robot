@@ -17,6 +17,7 @@ find_package(std_msgs REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/Pose.srv"
   "srv/Angles.srv"
+  "srv/Position.srv"
   DEPENDENCIES geometry_msgs peripheral_msgs std_msgs 
 )
 

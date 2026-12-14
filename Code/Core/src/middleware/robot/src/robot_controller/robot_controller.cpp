@@ -4,6 +4,7 @@
 
 /* Core */
 //// Kinematics
+#include "kinematics_msgs/srv/position.hpp"
 #include "part.h"
 //// Hardware
 #include "peripheral_request.h"
@@ -14,7 +15,10 @@
 #include "peripheral_msgs/srv/led_request.hpp"
 
 /* ROS2 */
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <cstdio>
 #include <rclcpp/executors.hpp>
 #include <rclcpp/executors/multi_threaded_executor.hpp>
 #include <rclcpp/future_return_code.hpp>
@@ -31,12 +35,20 @@
 
 ///////////////////////////////
 
+//////////* Global Variables *//////////
+
+std::thread::id main_thread_id;
+
+////////////////////////////////////////
+
 //////////* Functions *//////////
 
 RobotController::RobotController() 
     :Node("robot_controller")
 {
     initialize();
+
+    grab_a_cube();
 }
 
 auto RobotController::set_servo_pos(const peripheral_msgs::msg::BusServo::_id_type& id, 
@@ -58,6 +70,12 @@ auto RobotController::set_servo_pos(std::vector<peripheral_msgs::msg::BusServo> 
     for (const auto& servo : servos) 
         RCLCPP_INFO(rclcpp::get_logger(""), "Servo Id: %d, Angle: %d°, Duration: %.2fs", servo.id, servo.angle, servo.duration);
 
+    auto max_it = std::max_element(servos.begin(), servos.end(), 
+    [](const peripheral_msgs::msg::BusServo& a, peripheral_msgs::msg::BusServo& b) {
+        return a.duration < b.duration;
+    });
+    size_t max_duration = max_it->duration * 1000;
+
     // Generate servo message
     auto request = std::make_shared<peripheral_msgs::srv::BusServoRequest::Request>();
     request->type = static_cast<uint8_t>(BusServoRequestType::SET_ROTAION_ANGLE_AND_DURATION);
@@ -65,6 +83,8 @@ auto RobotController::set_servo_pos(std::vector<peripheral_msgs::msg::BusServo> 
 
     // Send request
     this->cli_servo->async_send_request(request);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(max_duration));
 }
 
 auto RobotController::set_buzzer(const std::vector<peripheral_msgs::msg::Buzzer>& buzzers) -> void {
@@ -135,53 +155,106 @@ auto RobotController::set_led(peripheral_msgs::msg::LED::_id_type led_id,
     set_led({ led });
 }
 
-auto RobotController::set_end_effector_pos(double x, double y, double z, double pitch)-> void {
+auto RobotController::set_end_effector_pos(double x, double y, double z, std::pair<double, double> pitch_range)-> bool {
     auto request = std::make_shared<kinematics_msgs::srv::Angles::Request>();
     request->part = static_cast<uint8_t>(Part::END_EFFECTOR);
     request->pose.position.x = x;
     request->pose.position.y = y;
     request->pose.position.z = z;
-    request->pitch = pitch;
+    request->pitch_range.emplace_back(pitch_range.first);
+    request->pitch_range.emplace_back(pitch_range.second);
 
     auto future = this->cli_kinematics_calculator->async_send_request(request);
 
-    if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS) {
-        RCLCPP_ERROR(
-            rclcpp::get_logger(""), 
-            "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
-            __FILE__, 
-            __FUNCTION__,
-            __LINE__
-        );
+    // Wait for response
+    if (std::this_thread::get_id() == main_thread_id) {
+         if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS)  {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
+        }
+    } else {
+        if (future.wait_for(std::chrono::seconds(10)) !=  std::future_status::ready) {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
 
-        return;
+            return false;
+        }
     }
 
     auto response = future.get();
     if (!response->success) {
         RCLCPP_INFO(rclcpp::get_logger(""), "No solutions.");
-        return;
+        return false;
     }
 
     set_servo_pos(response->servos);
+
+    return true;
 }
 
-auto RobotController::test() -> void {
+auto RobotController::grab_a_cube() -> void {
     std::this_thread::sleep_for(std::chrono::seconds(1));
 
-    set_servo_pos(1, 160, 2);
+    auto request = std::make_shared<kinematics_msgs::srv::Position::Request>();
 
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-    RCLCPP_INFO(this->get_logger(), "A");
-    set_end_effector_pos( 0.13, 0, 0.05, 180);
+    auto future = this->cli_object_pos->async_send_request(request);
 
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-    RCLCPP_INFO(this->get_logger(), "B");
-    set_end_effector_pos( 0.13, 0, 0.07, 180);
+    // Wait for response
+    if (std::this_thread::get_id() == main_thread_id) {
+         if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS)  {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
+        }
+    } else {
+        if (future.wait_for(std::chrono::seconds(10)) !=  std::future_status::ready) {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
 
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-    RCLCPP_INFO(this->get_logger(), "C");
-    set_end_effector_pos( 0.13, -0.05, 0.005, 180);
+            return;
+        }
+    }
+
+    // Get response
+    auto response = future.get();
+    if (!response->success) {
+        RCLCPP_INFO(rclcpp::get_logger(""), "Failed to get object's position.");
+        return;
+    }
+
+    RCLCPP_INFO(
+        this->get_logger(), 
+        "X: %f, Y:%f, Z: %f", 
+        response->position.x,
+        response->position.y,
+        response->position.z
+    );
+
+    if (!set_end_effector_pos(response->position.x-0.02,response->position.y, response->position.z/2, { 135, 180}))
+        return;
+
+    set_servo_pos(1, 120, 2);
+
+    set_servo_pos(4, 120, 2);
 }
 
 auto RobotController::read_servo_pos(const std::vector<peripheral_msgs::msg::BusServo::_id_type>& ids) -> void {
@@ -198,32 +271,48 @@ auto RobotController::read_servo_pos(const std::vector<peripheral_msgs::msg::Bus
     }
     
     // Print request
-    for (const auto& servo : request->servos) 
-        RCLCPP_INFO(rclcpp::get_logger(""), "Servo Id: %d", servo.id);
-
+    std::stringstream stream;
+    stream << "Read servos' angle: ";
+    for (auto it = ids.begin(); it != ids.end(); it++) 
+        stream << (int)*it << ((it != ids.end() - 1) ? ", " : "");
+    RCLCPP_INFO(rclcpp::get_logger(""), "%s", stream.str().c_str());
 
     // Send request
     auto future = this->cli_servo->async_send_request(request);
 
     // Wait for response
-    if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS) {
-         RCLCPP_ERROR(
-            rclcpp::get_logger(""), 
-            "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
-            __FILE__, 
-            __FUNCTION__,
-            __LINE__
-        );
+    if (std::this_thread::get_id() == main_thread_id) {
+         if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) != rclcpp::FutureReturnCode::SUCCESS)  {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
+        }
+    } else {
+        if (future.wait_for(std::chrono::seconds(10)) !=  std::future_status::ready) {
+            RCLCPP_ERROR(
+                rclcpp::get_logger(""), 
+                "File: %s, Function: %s, Line: %d, Error: Service call failed.", 
+                __FILE__, 
+                __FUNCTION__,
+                __LINE__
+            );
 
-        return;
+            return;
+        }
     }
 
     // Get response
     auto response = future.get();
 
+    RCLCPP_INFO(this->get_logger(), "Get response.");
+
     // Print response
     for (const auto& servo : response->servos) 
-        RCLCPP_INFO(rclcpp::get_logger(""), "Servo Id: %d, Angle: %d", servo.id, servo.angle);
+        RCLCPP_INFO(rclcpp::get_logger(""), "Servo Id: %d, Angle: %d", (int)servo.id, (int)servo.angle);
 }
 
 
@@ -322,6 +411,8 @@ auto RobotController::initialize_vision() -> void {
     // Wait for vision
     this->cli_vision_ready = this->create_client<std_srvs::srv::Trigger>("/vision/initialization_complete");
     this->cli_vision_ready->wait_for_service();
+
+    this->cli_object_pos = this->create_client<kinematics_msgs::srv::Position>("/vision/object/position");
 }
 
 auto RobotController::initialize_control_panel() -> void {
@@ -333,6 +424,8 @@ auto RobotController::initialize_control_panel() -> void {
 }
 
 auto main(int argc, char** argv) -> int {
+    main_thread_id = std::this_thread::get_id();
+
     rclcpp::init(argc, argv);
     rclcpp::spin(std::make_shared<RobotController>());
     rclcpp::shutdown();

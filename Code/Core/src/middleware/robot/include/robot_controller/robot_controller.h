@@ -9,6 +9,7 @@
 //// Functional
 #include "kinematics_msgs/srv/angles.hpp"
 //// Hardware
+#include "kinematics_msgs/srv/position.hpp"
 #include "peripheral_msgs/msg/bus_servo.hpp"
 #include "peripheral_msgs/msg/buzzer.hpp"
 #include "peripheral_msgs/msg/buzzer_request.hpp"
@@ -52,9 +53,9 @@ public:
         
     auto set_led(const std::vector<peripheral_msgs::msg::LED>& leds) -> void;
 
-    auto set_end_effector_pos(double x, double y, double z, double pitch) -> void;
+    auto set_end_effector_pos(double x, double y, double z, std::pair<double, double> pitch_range) -> bool;
 
-    auto test() -> void;
+    auto grab_a_cube() -> void;
 
 private:
     // Callback
@@ -96,6 +97,7 @@ private:
     rclcpp::Client<kinematics_msgs::srv::Angles>::SharedPtr cli_kinematics_calculator;
     // Vision
     rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr cli_vision_ready;
+    rclcpp::Client<kinematics_msgs::srv::Position>::SharedPtr cli_object_pos;
 
     
     /* Service */
